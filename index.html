@@ -1,0 +1,3719 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Rừng Thông Giáng Sinh Tương Tác</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Fonts: Inter + Playfair Display cho không khí Giáng Sinh sang trọng -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,700;0,800;1,600&display=swap" rel="stylesheet">
+    <!-- Thư viện xuất file Excel .xlsx chuẩn -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <!-- Thư viện MQTT over WSS (kết nối máy chủ xuyên mọi mạng 4G/5G/Wi-Fi khác nhà mạng) -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.3.5/dist/mqtt.min.js"></script>
+    <!-- Thư viện PeerJS (kênh dự phòng WebRTC STUN/TURN cổng 443) -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+    <style>
+        :root {
+            --sky-top: #050c1d;
+            --sky-mid: #0c1d3d;
+            --sky-low: #17305c;
+            --gold: #fbbf24;
+            --gold-bright: #fde68a;
+            --snow-surface: #eef6ff;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 52%, var(--sky-low) 100%);
+            color: #f8fafc;
+            user-select: none;
+        }
+
+        .font-festive {
+            font-family: 'Playfair Display', Georgia, serif;
+        }
+
+        /* Hiệu ứng kính mờ sang trọng */
+        .glass-panel {
+            background: rgba(10, 20, 42, 0.72);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 12px 32px rgba(2, 6, 23, 0.55);
+        }
+
+        .glass-card {
+            background: rgba(12, 23, 46, 0.92);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(251, 191, 36, 0.28);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+        }
+
+        /* Nền cực quang nhẹ trên bầu trời đêm */
+        .aurora-glow {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1;
+            background:
+                radial-gradient(ellipse 60% 35% at 22% 18%, rgba(56, 189, 248, 0.14), transparent 70%),
+                radial-gradient(ellipse 50% 30% at 78% 22%, rgba(251, 191, 36, 0.11), transparent 70%),
+                radial-gradient(ellipse 70% 40% at 50% 65%, rgba(16, 185, 129, 0.08), transparent 70%);
+        }
+
+        /* Mặt tuyết dưới chân rừng thông */
+        .snow-ground {
+            position: fixed;
+            left: -5%;
+            right: -5%;
+            bottom: 0;
+            height: 22vh;
+            min-height: 115px;
+            max-height: 190px;
+            background: linear-gradient(180deg, #f8fbff 0%, #dbeafe 55%, #bfdbfe 100%);
+            border-top-left-radius: 50% 28px;
+            border-top-right-radius: 50% 28px;
+            box-shadow: 0 -10px 45px rgba(224, 242, 254, 0.25), inset 0 12px 24px rgba(255, 255, 255, 0.9);
+            z-index: 3;
+            pointer-events: none;
+        }
+
+        /* Rừng thông linh hoạt theo mọi kích thước màn hình */
+        #forestViewport {
+            position: fixed;
+            inset: 0;
+            z-index: 5;
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            padding: 76px 12px calc(11vh + 10px) 84px;
+            overflow-x: auto;
+            overflow-y: hidden;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+        }
+
+        @media (max-width: 640px) {
+            #forestViewport {
+                padding: 84px 8px calc(13vh + 62px) 8px;
+                justify-content: safe center;
+            }
+        }
+
+        #forestRow {
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            gap: clamp(6px, 2vw, 28px);
+            margin: 0 auto;
+            min-height: 100%;
+            align-content: flex-end;
+        }
+
+        .tree-wrapper {
+            position: relative;
+            flex: 0 0 auto;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            transition: transform 0.35s ease;
+        }
+
+        .tree-stage {
+            position: relative;
+            width: clamp(175px, 24vw, 290px);
+            aspect-ratio: 300 / 410;
+            filter: drop-shadow(0 18px 20px rgba(3, 10, 24, 0.55));
+        }
+
+        .tree-stage.trees-many {
+            width: clamp(148px, 16.5vw, 225px);
+        }
+
+        @media (max-width: 640px) {
+            .tree-stage {
+                width: clamp(165px, 52vw, 230px);
+            }
+            .tree-stage.trees-many {
+                width: clamp(145px, 44vw, 195px);
+            }
+        }
+
+        /* Đèn nhấp nháy trên cây thông */
+        @keyframes twinkleLight {
+            0%, 100% { opacity: 1; filter: brightness(1.3); }
+            50% { opacity: 0.35; filter: brightness(0.7); }
+        }
+        .fairy-light {
+            animation: twinkleLight 2.4s ease-in-out infinite;
+        }
+        .fairy-light.delay-1 { animation-delay: 0.6s; }
+        .fairy-light.delay-2 { animation-delay: 1.2s; }
+        .fairy-light.delay-3 { animation-delay: 1.8s; }
+
+        /* Ngôi sao đỉnh cây tỏa sáng */
+        @keyframes starPulse {
+            0%, 100% { filter: drop-shadow(0 0 8px rgba(253, 224, 71, 0.95)); transform: scale(1); }
+            50% { filter: drop-shadow(0 0 18px rgba(251, 191, 36, 1)); transform: scale(1.07); }
+        }
+        .tree-top-star {
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: starPulse 3s ease-in-out infinite;
+        }
+
+        /* Vật phẩm treo trên cây đung đưa nhẹ nhàng */
+        @keyframes ornamentSway {
+            0%, 100% { transform: translate(-50%, -18%) rotate(-4deg); }
+            50% { transform: translate(-50%, -18%) rotate(4deg); }
+        }
+
+        .ornament-item {
+            position: absolute;
+            width: 34px;
+            height: 38px;
+            cursor: pointer;
+            transform-origin: top center;
+            animation: ornamentSway 3.8s ease-in-out infinite;
+            z-index: 15;
+            transition: filter 0.2s ease, transform 0.2s ease;
+            touch-action: none;
+        }
+
+        @media (max-width: 640px) {
+            .ornament-item {
+                width: 30px;
+                height: 34px;
+            }
+        }
+
+        .ornament-item:hover {
+            filter: drop-shadow(0 0 10px rgba(253, 224, 71, 0.95)) brightness(1.12);
+            z-index: 30;
+        }
+
+        .ornament-item.highlighted-ornament {
+            z-index: 45;
+            filter: drop-shadow(0 0 18px rgba(56, 189, 248, 1)) drop-shadow(0 0 10px rgba(253, 224, 71, 1));
+            animation: highlightBounce 0.65s ease-in-out 5;
+        }
+
+        @keyframes highlightBounce {
+            0%, 100% { transform: translate(-50%, -18%) scale(1); }
+            50% { transform: translate(-50%, -18%) scale(1.42); }
+        }
+
+        /* Điểm gợi ý vị trí thả khi kéo vật phẩm */
+        .drop-slot-dot {
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            border-radius: 9999px;
+            background: rgba(253, 224, 71, 0.35);
+            border: 1.5px dashed rgba(253, 224, 71, 0.9);
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease;
+            z-index: 12;
+        }
+        body.is-dragging-ornament .drop-slot-dot {
+            opacity: 0.7;
+        }
+        .drop-slot-dot.active-slot {
+            opacity: 1 !important;
+            background: rgba(253, 224, 71, 0.95);
+            transform: translate(-50%, -50%) scale(1.35);
+            box-shadow: 0 0 12px rgba(251, 191, 36, 1);
+        }
+
+        /* Vật phẩm bay theo tay khi kéo thả */
+        #dragGhost {
+            position: fixed;
+            width: 52px;
+            height: 56px;
+            pointer-events: none;
+            z-index: 90;
+            transform: translate(-50%, -50%) scale(1.15);
+            filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.6));
+            display: none;
+        }
+
+        /* ================= MÀN HÌNH CÁNH CỔNG TUYẾT BỊ KHÓA ================= */
+        #gateOverlay {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            overflow: hidden;
+            perspective: 1400px;
+            transition: opacity 0.9s ease;
+        }
+
+        #gateOverlay.gate-hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .gate-backdrop {
+            position: absolute;
+            inset: 0;
+            background: radial-gradient(circle at 50% 35%, rgba(22, 45, 86, 0.94), rgba(4, 10, 24, 0.98));
+            transition: opacity 1.15s ease;
+        }
+
+        #gateOverlay.gate-opening .gate-backdrop {
+            opacity: 0;
+        }
+
+        .gate-door {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 50%;
+            background: linear-gradient(180deg, rgba(14, 28, 56, 0.95) 0%, rgba(19, 36, 68, 0.96) 65%, rgba(226, 238, 252, 0.95) 100%);
+            box-shadow: inset 0 0 40px rgba(2, 6, 23, 0.8);
+            transition: transform 1.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.2s ease;
+            overflow: hidden;
+        }
+
+        .gate-door-left {
+            left: 0;
+            transform-origin: left center;
+            border-right: 3px solid rgba(148, 163, 184, 0.5);
+        }
+
+        .gate-door-right {
+            right: 0;
+            transform-origin: right center;
+            border-left: 3px solid rgba(148, 163, 184, 0.5);
+        }
+
+        #gateOverlay.gate-opening .gate-door-left {
+            transform: rotateY(-102deg) translateX(-18%);
+            opacity: 0.15;
+        }
+
+        #gateOverlay.gate-opening .gate-door-right {
+            transform: rotateY(102deg) translateX(18%);
+            opacity: 0.15;
+        }
+
+        /* Tuyết phủ trên đỉnh cổng */
+        .gate-snow-cap {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 36px;
+            background: linear-gradient(180deg, #ffffff 0%, #e0f2fe 70%, transparent 100%);
+            border-bottom-left-radius: 45% 18px;
+            border-bottom-right-radius: 45% 18px;
+            opacity: 0.92;
+        }
+
+        .gate-snow-drift {
+            position: absolute;
+            bottom: 0;
+            left: -10%;
+            right: -10%;
+            height: 16vh;
+            background: linear-gradient(180deg, rgba(248, 251, 255, 0.95), #dbeafe);
+            border-top-left-radius: 50% 24px;
+            border-top-right-radius: 50% 24px;
+        }
+
+        /* Hiệu ứng bung ổ khóa */
+        @keyframes padlockUnlock {
+            0% { transform: scale(1) rotate(0deg); opacity: 1; }
+            35% { transform: scale(1.22) rotate(-8deg); filter: drop-shadow(0 0 26px #fde047); opacity: 1; }
+            100% { transform: scale(1.7) translateY(-28px); opacity: 0; }
+        }
+        .padlock-unlocking {
+            animation: padlockUnlock 0.75s ease forwards;
+        }
+
+        /* Canvas tuyết tan chảy khi mở cổng */
+        #meltCanvas {
+            position: fixed;
+            inset: 0;
+            z-index: 110;
+            pointer-events: none;
+            display: none;
+        }
+
+        /* Thanh cuộn đẹp trong các modal */
+        .nice-scroll::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .nice-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+            border-radius: 999px;
+        }
+        .nice-scroll::-webkit-scrollbar-thumb {
+            background: rgba(251, 191, 36, 0.4);
+            border-radius: 999px;
+        }
+
+        /* Thanh trượt âm lượng */
+        input[type="range"].music-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 5px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.22);
+            outline: none;
+        }
+        input[type="range"].music-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 999px;
+            background: #fde047;
+            box-shadow: 0 0 10px rgba(253, 224, 71, 0.9);
+            cursor: pointer;
+        }
+
+        /* Hiệu ứng Toast thông báo */
+        #toastContainer {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 160;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            align-items: center;
+            pointer-events: none;
+            width: max-content;
+            max-width: calc(100vw - 24px);
+        }
+        .toast-item {
+            padding: 9px 16px;
+            border-radius: 999px;
+            background: rgba(12, 23, 46, 0.94);
+            border: 1px solid rgba(251, 191, 36, 0.45);
+            color: #fef3c7;
+            font-size: 12.5px;
+            font-weight: 600;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+            animation: toastIn 0.28s ease;
+            text-align: center;
+        }
+        @keyframes toastIn {
+            from { opacity: 0; transform: translateY(12px) scale(0.96); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <!-- 1. BẦU TRỜI CỰC QUANG & TUYẾT RƠI -->
+    <div class="aurora-glow"></div>
+    <canvas id="snowCanvas" class="fixed inset-0 z-[2] pointer-events-none"></canvas>
+    <div class="snow-ground"></div>
+
+    <!-- 2. KHU VỰC RỪNG THÔNG TƯƠNG TÁC -->
+    <main id="forestViewport">
+        <div id="forestRow"></div>
+    </main>
+
+    <!-- Vật phẩm bay theo con trỏ khi kéo -->
+    <div id="dragGhost"></div>
+
+    <!-- 3. GÓC TRÊN TRÁI: THẺ THÔNG TIN GỌN NHẸ -->
+    <header class="fixed top-2.5 left-2.5 z-40 flex flex-col gap-1.5 items-start max-w-[238px]">
+        <div class="glass-panel rounded-2xl px-2.5 py-2 w-[216px] sm:w-[236px]">
+            <div class="flex items-center justify-between gap-1">
+                <h1 class="font-festive text-[13.5px] sm:text-[14.5px] font-bold text-amber-200 leading-tight truncate">
+                    Rừng Thông Giáng Sinh
+                </h1>
+            </div>
+            <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] text-slate-200">
+                <span>Đã treo: <strong id="countDisplay" class="text-amber-300">0 / 90</strong></span>
+                <span class="text-slate-400">•</span>
+                <span id="treeCountBadge" class="text-emerald-300 font-semibold">3 cây</span>
+                <span id="roomTagBadge" class="px-1.5 py-0.5 rounded-md bg-white/10 text-[9.5px] text-amber-200 font-mono truncate max-w-[105px]">#giang-sinh-2026</span>
+            </div>
+            <!-- Trạng thái kết nối Máy chủ xuyên mạng (ẩn nếu chưa bật/chưa nối) -->
+            <div id="headerServerPill" class="hidden mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[10px] text-emerald-200 flex items-center justify-between gap-1.5">
+                <span id="headerServerText" class="truncate font-medium">🟢 Chủ Server • 0 máy</span>
+                <button id="btnRetryServerMini" type="button" class="hidden text-[9.5px] px-1.5 py-0.5 rounded bg-amber-400/25 text-amber-200 hover:bg-amber-400/40 font-bold shrink-0">Kết nối lại</button>
+            </div>
+            <div class="mt-2 flex items-center gap-1.5">
+                <button id="btnOpenInvite" type="button"
+                        class="flex-1 px-2 py-1.5 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 hover:from-red-500 hover:to-amber-400 text-[11px] font-bold text-white shadow transition active:scale-95 flex items-center justify-center gap-1">
+                    <span>🔗</span><span>Mời bạn bè</span>
+                </button>
+                <button id="btnOpenAdmin" type="button"
+                        class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-amber-200 transition active:scale-95 flex items-center gap-1">
+                    <span>🔐</span><span id="adminBtnLabel">Admin</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 4. BẢNG ĐIỀU KHIỂN ADMIN SIÊU GỌN (CHỈ HIỆN KHI ĐĂNG NHẬP ADMIN) -->
+        <section id="adminPanel" class="hidden glass-panel rounded-2xl p-2 w-[238px] sm:w-[258px] border border-amber-300/35 space-y-1.5">
+            <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                    <span>👑</span><span>Chế độ Chủ Rừng</span>
+                </span>
+                <button id="btnAdminLogout" type="button"
+                        class="px-2 py-0.5 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-[10px] font-semibold text-red-200 transition">
+                    Thoát
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1">
+                <button id="btnRemoveTree" type="button"
+                        class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold text-slate-100 transition">
+                    − Bớt cây
+                </button>
+                <button id="btnAddTree" type="button"
+                        class="px-2 py-1 rounded-lg bg-emerald-600/75 hover:bg-emerald-500 text-[10.5px] font-semibold text-white transition">
+                    + Thêm cây
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1">
+                <button id="btnToggleUnlock" type="button"
+                        class="px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-300/30 text-[10.5px] font-semibold text-amber-200 transition truncate">
+                    🔒 Niêm phong
+                </button>
+                <button id="btnToggleServer" type="button"
+                        class="px-2 py-1 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-[10.5px] font-bold text-white transition truncate">
+                    🌐 Bật Server
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1">
+                <button id="btnOpenDataModal" type="button"
+                        class="px-2 py-1 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-[10.5px] font-semibold text-white transition">
+                    📊 Data IP
+                </button>
+                <button id="btnOpenManageModal" type="button"
+                        class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold text-amber-200 transition">
+                    📋 Quản lý
+                </button>
+            </div>
+        </section>
+    </header>
+
+    <!-- 5. THANH VẬT PHẨM TRANG TRÍ (BÊN TRÁI TRÊN DESKTOP / ĐÁY MÀN HÌNH TRÊN MOBILE) -->
+    <aside id="ornamentDock"
+           class="fixed left-2.5 bottom-3 sm:bottom-auto sm:top-[146px] z-30 glass-panel rounded-2xl p-1.5 sm:p-2 flex flex-row sm:flex-col items-center gap-1.5 sm:gap-2 transition-all">
+        <div class="hidden sm:block text-[9.5px] font-bold uppercase tracking-wider text-amber-200/85 px-1">
+            Trang trí
+        </div>
+        <button type="button" data-ornament-type="bell"
+                class="dock-item group w-[62px] sm:w-[66px] py-1.5 sm:py-2 px-1 rounded-xl bg-white/5 hover:bg-amber-400/20 border border-white/10 hover:border-amber-300/50 flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition">
+            <span class="w-8 h-8 flex items-center justify-center pointer-events-none" data-icon="bell"></span>
+            <span class="text-[10.5px] font-semibold text-slate-100 pointer-events-none">Chuông</span>
+        </button>
+        <button type="button" data-ornament-type="sock"
+                class="dock-item group w-[62px] sm:w-[66px] py-1.5 sm:py-2 px-1 rounded-xl bg-white/5 hover:bg-red-400/20 border border-white/10 hover:border-red-300/50 flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition">
+            <span class="w-8 h-8 flex items-center justify-center pointer-events-none" data-icon="sock"></span>
+            <span class="text-[10.5px] font-semibold text-slate-100 pointer-events-none">Tất đỏ</span>
+        </button>
+        <button type="button" data-ornament-type="letter"
+                class="dock-item group w-[62px] sm:w-[66px] py-1.5 sm:py-2 px-1 rounded-xl bg-white/5 hover:bg-sky-400/20 border border-white/10 hover:border-sky-300/50 flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition">
+            <span class="w-8 h-8 flex items-center justify-center pointer-events-none" data-icon="letter"></span>
+            <span class="text-[10.5px] font-semibold text-slate-100 pointer-events-none">Thiệp thư</span>
+        </button>
+    </aside>
+
+    <!-- 6. GÓC TRÊN PHẢI: TRÌNH ĐIỀU CHỈNH NHẠC GIÁNG SINH -->
+    <aside class="fixed top-2.5 right-2.5 z-40 glass-panel rounded-2xl px-3 py-2 w-[178px] sm:w-[218px]">
+        <div class="flex items-center justify-between gap-1.5">
+            <button id="btnPlayMusic" type="button"
+                    class="flex-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-amber-500/80 to-yellow-500/75 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1 shadow transition active:scale-95">
+                <span id="playIcon">▶</span>
+                <span id="playLabel">Phát nhạc</span>
+            </button>
+            <button id="btnNextTrack" type="button" title="Chuyển bài"
+                    class="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 text-xs flex items-center justify-center transition">
+                ⏭
+            </button>
+            <button id="btnMuteMusic" type="button" title="Tắt / Bật tiếng"
+                    class="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 text-xs flex items-center justify-center transition">
+                🔊
+            </button>
+        </div>
+        <div id="trackNameDisplay" class="mt-1.5 text-[10.5px] text-amber-200/95 font-medium truncate">
+            🎵 Silent Night
+        </div>
+        <div class="mt-1 flex items-center gap-2">
+            <input id="volumeSlider" type="range" min="0" max="100" value="55" class="music-slider flex-1">
+            <span id="volumeLabel" class="text-[10px] text-slate-300 font-mono w-7 text-right">55%</span>
+        </div>
+    </aside>
+
+    <!-- Khung phát nhạc YouTube ẩn nếu người dùng dùng link YouTube -->
+    <div id="hiddenAudioHost" class="fixed -left-[9999px] -top-[9999px] w-1 h-1 opacity-0 pointer-events-none"></div>
+
+    <!-- 7. MÀN HÌNH ĐĂNG NHẬP CÁNH CỔNG TUYẾT BỊ KHÓA -->
+    <div id="gateOverlay">
+        <div class="gate-backdrop"></div>
+
+        <!-- Cánh cổng trái -->
+        <div class="gate-door gate-door-left">
+            <div class="gate-snow-cap"></div>
+            <svg class="w-full h-full opacity-55" viewBox="0 0 400 800" preserveAspectRatio="none">
+                <defs>
+                    <linearGradient id="ironGradL" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stop-color="#1e293b"/>
+                        <stop offset="50%" stop-color="#475569"/>
+                        <stop offset="100%" stop-color="#1e293b"/>
+                    </linearGradient>
+                </defs>
+                <!-- Các song sắt cổ điển phủ tuyết -->
+                <rect x="40" y="60" width="12" height="680" fill="url(#ironGradL)"/>
+                <rect x="115" y="45" width="12" height="695" fill="url(#ironGradL)"/>
+                <rect x="190" y="35" width="12" height="705" fill="url(#ironGradL)"/>
+                <rect x="265" y="30" width="12" height="710" fill="url(#ironGradL)"/>
+                <rect x="340" y="25" width="14" height="715" fill="url(#ironGradL)"/>
+                <rect x="0" y="160" width="400" height="16" fill="#334155"/>
+                <rect x="0" y="540" width="400" height="18" fill="#334155"/>
+                <!-- Tuyết bám ngang song sắt -->
+                <path d="M0 160 Q100 148 200 158 T400 156 L400 166 L0 166 Z" fill="#f1f5f9"/>
+                <path d="M0 540 Q120 526 240 538 T400 534 L400 546 L0 546 Z" fill="#e2e8f0"/>
+                <!-- Đèn lồng trụ cổng trái -->
+                <circle cx="52" cy="128" r="24" fill="rgba(251,191,36,0.28)"/>
+                <rect x="40" y="114" width="24" height="30" rx="6" fill="#fde047" stroke="#b45309" stroke-width="3"/>
+            </svg>
+            <div class="gate-snow-drift"></div>
+        </div>
+
+        <!-- Cánh cổng phải -->
+        <div class="gate-door gate-door-right">
+            <div class="gate-snow-cap"></div>
+            <svg class="w-full h-full opacity-55" viewBox="0 0 400 800" preserveAspectRatio="none">
+                <defs>
+                    <linearGradient id="ironGradR" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stop-color="#1e293b"/>
+                        <stop offset="50%" stop-color="#475569"/>
+                        <stop offset="100%" stop-color="#1e293b"/>
+                    </linearGradient>
+                </defs>
+                <rect x="46" y="25" width="14" height="715" fill="url(#ironGradR)"/>
+                <rect x="123" y="30" width="12" height="710" fill="url(#ironGradR)"/>
+                <rect x="198" y="35" width="12" height="705" fill="url(#ironGradR)"/>
+                <rect x="273" y="45" width="12" height="695" fill="url(#ironGradR)"/>
+                <rect x="348" y="60" width="12" height="680" fill="url(#ironGradR)"/>
+                <rect x="0" y="160" width="400" height="16" fill="#334155"/>
+                <rect x="0" y="540" width="400" height="18" fill="#334155"/>
+                <path d="M0 156 Q140 148 260 158 T400 160 L400 166 L0 166 Z" fill="#f1f5f9"/>
+                <path d="M0 534 Q150 526 280 538 T400 540 L400 546 L0 546 Z" fill="#e2e8f0"/>
+                <!-- Đèn lồng trụ cổng phải -->
+                <circle cx="348" cy="128" r="24" fill="rgba(251,191,36,0.28)"/>
+                <rect x="336" y="114" width="24" height="30" rx="6" fill="#fde047" stroke="#b45309" stroke-width="3"/>
+            </svg>
+            <div class="gate-snow-drift"></div>
+        </div>
+
+        <!-- Khung nhập Họ và Tên + Ổ khóa phủ tuyết ở giữa cổng -->
+        <div class="relative z-10 w-full h-full flex items-center justify-center p-4">
+            <div id="gateFormCard" class="glass-card rounded-3xl p-6 sm:p-7 w-full max-w-sm text-center relative overflow-hidden">
+                <!-- Viền tuyết phủ trên đỉnh thẻ -->
+                <div class="absolute top-0 left-0 right-0 h-2.5 bg-gradient-to-r from-sky-100 via-white to-sky-100 opacity-90"></div>
+
+                <!-- Ổ khóa vàng phủ tuyết -->
+                <div id="gatePadlock" class="mx-auto w-16 h-16 mb-3 flex items-center justify-center">
+                    <svg viewBox="0 0 80 80" class="w-16 h-16 drop-shadow-[0_0_16px_rgba(251,191,36,0.6)]">
+                        <!-- Quai khóa -->
+                        <path d="M24 36 V24 C24 14 31 8 40 8 C49 8 56 14 56 24 V36" fill="none" stroke="#e2e8f0" stroke-width="7" stroke-linecap="round"/>
+                        <!-- Tuyết phủ trên quai -->
+                        <path d="M25 22 C28 11 52 11 55 22 C49 18 31 18 25 22 Z" fill="#ffffff"/>
+                        <!-- Thân ổ khóa -->
+                        <rect x="16" y="34" width="48" height="36" rx="10" fill="url(#lockGold)" stroke="#fef08a" stroke-width="2"/>
+                        <!-- Tuyết đọng trên thân khóa -->
+                        <path d="M18 36 Q30 43 42 38 T62 37 L62 34 L18 34 Z" fill="#f8fafc"/>
+                        <!-- Lỗ chìa khóa -->
+                        <circle cx="40" cy="50" r="5" fill="#78350f"/>
+                        <path d="M38 52 L42 52 L43 61 L37 61 Z" fill="#78350f"/>
+                        <defs>
+                            <linearGradient id="lockGold" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stop-color="#fde047"/>
+                                <stop offset="55%" stop-color="#f59e0b"/>
+                                <stop offset="100%" stop-color="#b45309"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                </div>
+
+                <h2 class="font-festive text-2xl font-bold text-amber-200 tracking-wide">
+                    Cổng Rừng Thông Noel
+                </h2>
+                <p class="mt-1.5 text-xs text-slate-300 leading-relaxed">
+                    Cánh cổng đang bị tuyết phủ kín. Hãy ghi <strong class="text-amber-200">Họ và tên</strong> của bạn để mở khóa và cùng trang trí cây thông nhé!
+                </p>
+
+                <div id="gateServerNotice" class="hidden mt-2.5 px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-300/30 text-[11px] text-sky-200">
+                    🌐 Đang kết nối máy chủ rừng thông...
+                </div>
+
+                <form id="gateLoginForm" class="mt-4 space-y-3 text-left">
+                    <div>
+                        <label for="participantNameInput" class="block text-xs font-semibold text-amber-100 mb-1.5">
+                            Họ và tên của bạn <span class="text-red-400">*</span>
+                        </label>
+                        <input id="participantNameInput" type="text" required maxlength="45" autocomplete="name"
+                               placeholder="Ví dụ: Nguyễn Minh Anh..."
+                               class="w-full rounded-xl bg-slate-950/90 border border-amber-300/35 px-3.5 py-2.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-300 focus:ring-2 focus:ring-amber-300/25">
+                    </div>
+                    <button type="submit"
+                            class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-red-600 via-amber-500 to-yellow-500 hover:from-red-500 hover:to-yellow-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-500/25 transition active:scale-[0.98] flex items-center justify-center gap-2">
+                        <span>🔓</span>
+                        <span>Mở Cổng &amp; Vào Trang Trí</span>
+                    </button>
+                </form>
+
+                <div class="mt-3 pt-3 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>❄️ Giáng Sinh 25/12</span>
+                    <button id="btnGateAdminQuick" type="button" class="text-amber-300 hover:text-amber-200 font-semibold transition">
+                        👑 Vào với tư cách Admin
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Canvas hiệu ứng tuyết tan chảy khi mở cổng -->
+    <canvas id="meltCanvas"></canvas>
+
+    <!-- 8. MODAL VIẾT LỜI CHÚC & TREO VẬT PHẨM -->
+    <div id="writeModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="glass-card rounded-3xl p-5 w-full max-w-md relative">
+            <button id="closeWriteModal" type="button" class="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center">✕</button>
+            <div class="flex items-center gap-3 mb-3">
+                <div id="writeModalIcon" class="w-11 h-11 rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center"></div>
+                <div>
+                    <h3 id="writeModalTitle" class="font-festive text-lg font-bold text-amber-200">Treo vật phẩm lên cây</h3>
+                    <p id="writeModalSlotInfo" class="text-[11px] text-slate-300">Cây #2 • Vị trí tự chọn</p>
+                </div>
+            </div>
+
+            <form id="writeOrnamentForm" class="space-y-3">
+                <div>
+                    <label for="ornamentAuthorInput" class="block text-xs font-semibold text-slate-200 mb-1">Người gửi</label>
+                    <input id="ornamentAuthorInput" type="text" required maxlength="45"
+                           class="w-full rounded-xl bg-slate-950/85 border border-white/15 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-300">
+                </div>
+                <div>
+                    <label for="ornamentMessageInput" class="block text-xs font-semibold text-slate-200 mb-1">Lời chúc / Điều ước Giáng Sinh</label>
+                    <textarea id="ornamentMessageInput" rows="3" required maxlength="260"
+                              placeholder="Viết lời chúc ấm áp gửi tặng mọi người vào đêm 25/12..."
+                              class="w-full rounded-xl bg-slate-950/85 border border-white/15 px-3 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-300 resize-none"></textarea>
+                    <div class="mt-1 flex justify-between text-[10.5px] text-slate-400">
+                        <span>🔒 Lời chúc sẽ mở cùng thiệp vào ngày 25/12</span>
+                        <span id="msgCharCount">0 / 260</span>
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-1">
+                    <button type="button" id="cancelWriteModal" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-slate-200">Hủy</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 hover:from-red-500 hover:to-amber-400 text-xs font-bold text-white shadow">
+                        ✨ Treo lên cây
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 9. MODAL XEM VẬT PHẨM & THIỆP CHÚC GIÁNG SINH 25/12 -->
+    <div id="viewModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="glass-card rounded-3xl p-5 w-full max-w-md max-h-[88vh] overflow-y-auto nice-scroll relative">
+            <button id="closeViewModal" type="button" class="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center">✕</button>
+            <div class="flex items-center gap-3 mb-3">
+                <div id="viewModalIcon" class="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center"></div>
+                <div class="min-w-0 pr-6">
+                    <h3 id="viewModalAuthor" class="font-festive text-lg font-bold text-amber-200 truncate">Người gửi</h3>
+                    <p id="viewModalMeta" class="text-[11px] text-slate-300">Cây #1 • Ô #1</p>
+                </div>
+            </div>
+
+            <!-- Trạng thái niêm phong trước 25/12 -->
+            <div id="viewSealedBox" class="hidden rounded-2xl bg-slate-900/85 border border-amber-300/25 p-4 text-center space-y-2">
+                <div class="text-3xl">🎁🔒</div>
+                <div class="text-sm font-bold text-amber-200">Món quà đang được niêm phong!</div>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Lời chúc bên trong và Thiệp Giáng Sinh đặc biệt sẽ tự mở vào đúng ngày <strong class="text-amber-300">25/12</strong>.
+                </p>
+                <div id="countdownBox" class="inline-block px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-300/30 text-xs font-mono text-amber-200">
+                    ⏳ Đang tính thời gian...
+                </div>
+            </div>
+
+            <!-- Trạng thái đã mở (25/12 hoặc Admin mở khóa sớm) -->
+            <div id="viewOpenedBox" class="hidden space-y-3">
+                <div class="rounded-2xl bg-slate-900/80 border border-white/15 p-3.5">
+                    <div class="text-[10.5px] uppercase tracking-wider font-bold text-amber-300/90 mb-1">💌 Lời nhắn của người treo</div>
+                    <p id="viewModalMessage" class="text-sm text-slate-100 leading-relaxed whitespace-pre-wrap"></p>
+                </div>
+
+                <!-- Thiệp Giáng Sinh tự động ngẫu nhiên + 1 slot của Chủ rừng -->
+                <div class="rounded-2xl bg-gradient-to-br from-red-950/90 via-rose-950/80 to-amber-950/75 border border-amber-300/45 p-4 space-y-3 relative overflow-hidden">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="font-festive text-sm font-bold text-amber-200 flex items-center gap-1.5">
+                            <span>🎅</span><span>Thiệp Chúc Giáng Sinh</span>
+                        </div>
+                        <button id="btnShuffleAutoWish" type="button"
+                                class="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold text-amber-200 transition">
+                            🎲 Đổi lời chúc
+                        </button>
+                    </div>
+
+                    <div class="rounded-xl bg-black/25 border border-amber-200/20 p-3">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-amber-300/80 mb-1">✨ Lời chúc ngẫu nhiên</div>
+                        <p id="autoWishText" class="text-xs sm:text-[13px] text-amber-50 italic leading-relaxed"></p>
+                    </div>
+
+                    <!-- 1 SLOT RIÊNG ĐỂ CHỦ RỪNG TỰ GHI -->
+                    <div class="rounded-xl bg-amber-500/10 border border-amber-300/40 p-3">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-300">✍️ Lời chúc riêng từ Chủ Rừng Thông</span>
+                            <button id="btnQuickEditHostWish" type="button"
+                                    class="hidden px-2 py-0.5 rounded-md bg-amber-400/25 hover:bg-amber-400/40 text-[10px] font-bold text-amber-100">
+                                ✍️ Tự ghi
+                            </button>
+                        </div>
+                        <p id="hostSlotWishText" class="text-xs sm:text-[13px] text-amber-100 leading-relaxed whitespace-pre-wrap"></p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Nút thao tác dành riêng cho Admin -->
+            <div id="viewAdminActions" class="hidden mt-3 pt-3 border-t border-white/10 flex items-center justify-between gap-2">
+                <button id="btnAdminPreviewToggle" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 text-[11px] font-semibold text-amber-200">
+                    👁️ Xem trước nội dung
+                </button>
+                <button id="btnAdminDeleteViewed" type="button" class="px-3 py-1.5 rounded-xl bg-red-500/25 hover:bg-red-500/45 text-[11px] font-semibold text-red-200">
+                    🗑️ Gỡ vật phẩm
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 10. MODAL ĐĂNG NHẬP ADMIN -->
+    <div id="adminLoginModal" class="hidden fixed inset-0 z-[120] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="glass-card rounded-3xl p-5 w-full max-w-xs relative">
+            <button id="closeAdminLogin" type="button" class="absolute top-3 right-3 w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center text-xs">✕</button>
+            <div class="text-center mb-3">
+                <div class="text-2xl mb-1">👑</div>
+                <h3 class="font-festive text-lg font-bold text-amber-200">Đăng nhập Chủ Rừng</h3>
+                <p class="text-[11px] text-slate-300 mt-0.5">Mật khẩu mặc định là <code class="text-amber-300">2512</code></p>
+            </div>
+            <form id="adminLoginForm" class="space-y-3">
+                <input id="adminPasswordInput" type="password" required placeholder="Nhập mật khẩu Admin..."
+                       class="w-full rounded-xl bg-slate-950/90 border border-amber-300/35 px-3.5 py-2 text-sm text-white text-center tracking-widest focus:outline-none focus:border-amber-300">
+                <button type="submit" class="w-full py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold text-xs shadow">
+                    🔓 Mở bảng điều khiển
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- 11. MODAL CHIA SẺ & TẠO LINK ĐUÔI .GITHUB.IO -->
+    <div id="inviteModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="glass-card rounded-3xl p-5 w-full max-w-md max-h-[88vh] overflow-y-auto nice-scroll relative">
+            <button id="closeInviteModal" type="button" class="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center">✕</button>
+            <h3 class="font-festive text-lg font-bold text-amber-200 mb-1">🔗 Mời bạn bè cùng trang trí</h3>
+            <p class="text-xs text-slate-300 mb-3 leading-relaxed">
+                Gửi đường link bên dưới để bạn bè trên <strong>mọi mạng (4G, 5G, Wi-Fi khác nhà mạng)</strong> vào mở cổng tuyết và treo quà lên cây thông của bạn.
+            </p>
+
+            <!-- Tùy chọn cấu hình link đuôi .github.io -->
+            <div class="p-3 rounded-2xl bg-slate-900/75 border border-white/10 space-y-2 mb-3">
+                <div class="text-[11px] font-bold text-amber-200">🌐 Tùy chỉnh link đuôi <span class="font-mono text-sky-300">.github.io</span></div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[10px] text-slate-400 mb-0.5">Tên tài khoản GitHub</label>
+                        <input id="ghUserInput" type="text" placeholder="ten-github-cua-ban"
+                               class="w-full rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-amber-300">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] text-slate-400 mb-0.5">Tên kho (Repository)</label>
+                        <input id="ghRepoInput" type="text" value="rung-thong-giang-sinh"
+                               class="w-full rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-amber-300">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[10px] text-slate-400 mb-0.5">Mã phòng</label>
+                        <input id="inviteRoomInput" type="text"
+                               class="w-full rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-xs text-amber-200 font-mono focus:outline-none focus:border-amber-300">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] text-slate-400 mb-0.5">Mã Máy chủ (Host ID)</label>
+                        <input id="inviteHostInput" type="text"
+                               class="w-full rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-xs text-emerald-300 font-mono focus:outline-none focus:border-amber-300">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Link hoàn chỉnh -->
+            <div class="space-y-2">
+                <label class="block text-[11px] font-semibold text-slate-200">Link chia sẻ của bạn:</label>
+                <div class="flex gap-1.5">
+                    <input id="shareLinkOutput" type="text" readonly
+                           class="flex-1 rounded-xl bg-slate-950 border border-amber-300/35 px-3 py-2 text-xs text-amber-100 font-mono focus:outline-none">
+                    <button id="btnCopyShareLink" type="button"
+                            class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 hover:from-red-500 hover:to-amber-400 text-xs font-bold text-white shrink-0">
+                        📋 Sao chép
+                    </button>
+                </div>
+                <div id="inviteHostTip" class="text-[11px] text-sky-200/90 bg-sky-500/10 border border-sky-400/25 rounded-xl p-2.5 leading-relaxed">
+                    💡 <strong>Mẹo kết nối xuyên mạng:</strong> Hãy đăng nhập <strong>Admin → 🌐 Bật Server</strong> và giữ tab này mở trên máy bạn; bạn bè ở bất kỳ mạng 4G/5G hay Wi-Fi nào bấm vào link đều sẽ vào thẳng máy chủ của bạn.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 12. MODAL QUẢN LÝ ADMIN (VẬT PHẨM + CÀI ĐẶT SERVER XUYÊN MẠNG + NHẠC + LỜI CHÚC) -->
+    <div id="manageModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="glass-card rounded-3xl p-4 sm:p-5 w-full max-w-lg max-h-[84vh] flex flex-col relative">
+            <button id="closeManageModal" type="button" class="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center">✕</button>
+            <h3 class="font-festive text-lg font-bold text-amber-200 mb-3">📋 Quản lý Rừng Thông</h3>
+
+            <!-- Tabs -->
+            <div class="flex gap-1.5 mb-3 bg-slate-950/60 p-1 rounded-xl border border-white/10">
+                <button type="button" data-manage-tab="ornaments" class="manage-tab-btn flex-1 py-1.5 rounded-lg text-xs font-bold bg-amber-500/25 text-amber-200">
+                    🎄 Vật phẩm (<span id="manageCount">0</span>)
+                </button>
+                <button type="button" data-manage-tab="settings" class="manage-tab-btn flex-1 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white">
+                    ⚙️ Server, Nhạc &amp; Lời chúc
+                </button>
+            </div>
+
+            <!-- Tab 1: Danh sách vật phẩm -->
+            <div id="manageTabOrnaments" class="flex-1 overflow-y-auto nice-scroll space-y-2 pr-1">
+                <div id="manageOrnamentsList" class="space-y-2"></div>
+            </div>
+
+            <!-- Tab 2: Cài đặt Server xuyên mạng + Link nhạc + Lời chúc riêng + Mật khẩu -->
+            <div id="manageTabSettings" class="hidden flex-1 overflow-y-auto nice-scroll space-y-3 pr-1">
+                <!-- CẤU HÌNH MÁY CHỦ XUYÊN MẠNG -->
+                <div class="p-3.5 rounded-2xl bg-emerald-950/35 border border-emerald-400/35 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="text-xs font-bold text-emerald-200">🌐 Máy Chủ Đa Thiết Bị (Xuyên mọi mạng 4G/5G/Wi-Fi)</div>
+                        <span id="serverModeBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-300">Đang tắt</span>
+                    </div>
+                    <p class="text-[11px] text-slate-300 leading-snug">
+                        Sử dụng đồng thời <strong>Cloud Relay WSS (EMQX + HiveMQ)</strong> và <strong>WebRTC STUN/TURN cổng 443</strong> giúp mọi điện thoại/máy tính dùng các mạng internet khác nhau đều truy cập mượt mà.
+                    </p>
+                    <div class="flex gap-2">
+                        <input id="serverIdInput" type="text" maxlength="32" placeholder="Mã máy chủ (VD: noel-2026)"
+                               class="flex-1 rounded-xl bg-slate-950/90 border border-emerald-300/30 px-3 py-1.5 text-xs text-emerald-200 font-mono focus:outline-none focus:border-amber-300">
+                        <button id="btnStartStopServerModal" type="button"
+                                class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shrink-0">
+                            🚀 Bật Server
+                        </button>
+                    </div>
+                    <div id="connectedClientsInfo" class="text-[11px] text-sky-200/90 space-y-1">
+                        Trạng thái: <strong class="text-slate-300">Server đang tắt</strong>
+                    </div>
+                </div>
+
+                <!-- CÀI ĐẶT LINK NHẠC TỰ PHÁT CỦA RIÊNG BẠN -->
+                <form id="customMusicForm" class="p-3.5 rounded-2xl bg-sky-950/35 border border-sky-300/35 space-y-2.5">
+                    <div>
+                        <label for="customMusicUrlInput" class="block text-xs font-bold text-sky-200 mb-1">
+                            🎵 Link nhạc nền tự phát của bạn
+                        </label>
+                        <p class="text-[10.5px] text-slate-300 mb-2 leading-snug">
+                            Dán link nhạc trực tiếp (<code class="text-amber-200">.mp3</code>, <code class="text-amber-200">.m4a</code>, <code class="text-amber-200">.wav</code>, link GitHub/Dropbox hoặc link YouTube) để phát cho mọi người vào trang:
+                        </p>
+                        <input id="customMusicUrlInput" type="text" placeholder="https://.../nhac-giang-sinh.mp3 hoặc ./nhac.mp3"
+                               class="w-full rounded-xl bg-slate-950/90 border border-sky-300/30 px-3 py-2 text-xs text-white font-mono placeholder-slate-400 focus:outline-none focus:border-amber-300 mb-2">
+                        <input id="customMusicNameInput" type="text" maxlength="50" placeholder="Tên bài hát hiển thị (tùy chọn)..."
+                               class="w-full rounded-xl bg-slate-950/90 border border-white/15 px-3 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-amber-300">
+                    </div>
+                    <div class="flex items-center justify-end gap-2">
+                        <button type="button" id="btnClearCustomMusic" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/30 text-[11px] font-semibold text-slate-200 transition">
+                            Dùng nhạc mặc định
+                        </button>
+                        <button type="submit" class="px-4 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-amber-500 hover:from-sky-500 hover:to-amber-400 text-xs font-bold text-white shadow transition">
+                            🎵 Lưu &amp; Phát nhạc
+                        </button>
+                    </div>
+                </form>
+
+                <!-- 1 SLOT LỜI CHÚC GIÁNG SINH CỦA CHỦ RỪNG -->
+                <form id="hostWishForm" class="p-3.5 rounded-2xl bg-red-950/35 border border-amber-300/35 space-y-2.5">
+                    <label for="hostWishInput" class="block text-xs font-bold text-amber-200">
+                        ✍️ Slot lời chúc Giáng Sinh của riêng bạn (hiện trên mọi thiệp 25/12)
+                    </label>
+                    <textarea id="hostWishInput" rows="3" maxlength="320"
+                              placeholder="Ghi lời chúc đặc biệt của riêng bạn gửi tới tất cả mọi người..."
+                              class="w-full rounded-xl bg-slate-950/90 border border-amber-300/30 px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-amber-300 resize-none"></textarea>
+                    <div class="flex justify-end">
+                        <button type="submit" class="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
+                            💌 Cập nhật lời chúc
+                        </button>
+                    </div>
+                </form>
+
+                <!-- ĐỔI MẬT KHẨU ADMIN -->
+                <form id="changePassForm" class="p-3.5 rounded-2xl bg-slate-900/70 border border-white/10 space-y-2">
+                    <label for="newAdminPassInput" class="block text-xs font-bold text-slate-200">🔑 Đổi mật khẩu Admin</label>
+                    <div class="flex gap-2">
+                        <input id="newAdminPassInput" type="password" minlength="4" maxlength="20" placeholder="Mật khẩu mới (tối thiểu 4 ký tự)"
+                               class="flex-1 rounded-xl bg-slate-950 border border-white/15 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-300">
+                        <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-amber-200">
+                            Cập nhật
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- 13. MODAL DATA NGƯỜI THAM GIA & IP (CHỈ ADMIN XEM + LIÊN KẾT FILE EXCEL) -->
+    <div id="dataModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+        <div class="glass-card rounded-3xl p-4 sm:p-5 w-full max-w-4xl max-h-[88vh] flex flex-col relative">
+            <button id="closeDataModal" type="button" class="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center">✕</button>
+
+            <div class="pr-8 mb-3">
+                <h3 class="font-festive text-lg font-bold text-amber-200">📊 Dữ liệu Người Tham Gia &amp; Địa chỉ IP</h3>
+                <p class="text-[11px] text-slate-300 mt-0.5">
+                    Bảng riêng tư chỉ dành cho Admin — theo dõi Họ tên, IP, vật phẩm và tọa độ chính xác trên rừng thông.
+                </p>
+            </div>
+
+            <!-- Thanh công cụ liên kết file Excel & xuất dữ liệu -->
+            <div class="flex flex-wrap items-center gap-2 mb-3 p-2.5 rounded-2xl bg-slate-900/80 border border-white/10">
+                <button id="btnLinkExcelFile" type="button"
+                        class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition flex items-center gap-1.5">
+                    <span>📂</span><span>Liên kết file data người tham gia.xlsx</span>
+                </button>
+                <button id="btnGrantExcelPermission" type="button"
+                        class="hidden px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
+                    🔓 Cấp lại quyền ghi file Excel
+                </button>
+                <button id="btnExportXlsx" type="button"
+                        class="px-3 py-1.5 rounded-xl bg-sky-600/85 hover:bg-sky-500 text-xs font-semibold text-white transition">
+                    📗 Tải .XLSX
+                </button>
+                <button id="btnExportCsv" type="button"
+                        class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-slate-200 transition">
+                    📥 Tải .CSV
+                </button>
+                <button id="btnExportJson" type="button"
+                        class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-amber-200 transition">
+                    💾 Tải .JSON
+                </button>
+                <div id="excelLinkStatus" class="w-full sm:w-auto sm:ml-auto text-[11px] text-slate-300 font-medium">
+                    Chưa liên kết file trên máy
+                </div>
+            </div>
+
+            <!-- Bảng dữ liệu -->
+            <div class="flex-1 overflow-auto nice-scroll rounded-2xl border border-white/10 bg-slate-950/60">
+                <table class="w-full text-left border-collapse text-xs min-w-[680px]">
+                    <thead class="bg-slate-900/95 text-amber-200 sticky top-0 z-10">
+                        <tr>
+                            <th class="py-2.5 px-3 font-bold">#</th>
+                            <th class="py-2.5 px-3 font-bold">Họ và tên</th>
+                            <th class="py-2.5 px-3 font-bold">Địa chỉ IP</th>
+                            <th class="py-2.5 px-3 font-bold">Thời gian</th>
+                            <th class="py-2.5 px-3 font-bold">Vật phẩm &amp; Vị trí</th>
+                            <th class="py-2.5 px-3 font-bold text-right">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody id="participantsTableBody" class="divide-y divide-white/10 text-slate-200"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Khung hiển thị Toast thông báo -->
+    <div id="toastContainer"></div>
+
+    <script>
+    (function () {
+        'use strict';
+
+        /* ==========================================================================
+           1. CẤU HÌNH CƠ BẢN & TRẠNG THÁI ỨNG DỤNG
+           ========================================================================== */
+        const SLOTS_PER_TREE = 30;
+        const LOCAL_STORAGE_KEY = 'rtgs_forest_rooms_v4';
+        const EXCEL_HANDLE_DB = 'rtgs_excel_handles_v1';
+        const EXCEL_HANDLE_STORE = 'handles';
+        const EXCEL_HANDLE_KEY = 'participants_xlsx';
+
+        // Đọc tham số trên URL (?room=...&host=...)
+        const urlParams = new URLSearchParams(window.location.search);
+        let currentRoomId = (urlParams.get('room') || 'giang-sinh-2026').replace(/[^a-zA-Z0-9_-]/g, '') || 'giang-sinh-2026';
+        let targetHostServerId = (urlParams.get('host') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+
+        // Cấu hình rừng thông
+        let forestConfig = {
+            treeCount: 3,
+            earlyUnlock: false,
+            adminPassword: '2512',
+            hostChristmasWish: '',
+            customMusicUrl: '',
+            customMusicName: ''
+        };
+
+        let ornamentsList = [];
+        let participantsList = [];
+        let isAdmin = false;
+        let currentParticipant = null;
+        let detectedClientIp = 'Đang xác định...';
+        let hasUnlockedGate = false;
+        let activeViewingOrnamentId = null;
+        let adminTempPreview = false;
+        let pendingPlacement = null; // { type, treeIdx, slotIdx, xPct, yPct }
+
+        // Trạng thái máy chủ xuyên mạng (Host / Client)
+        const myClientId = 'cli_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
+        let hostServerId = (localStorage.getItem('rtgs_host_id') || ('noel-' + currentRoomId)).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'noel-2026';
+        let isHostingServer = false;
+
+        // Danh sách các lời chúc Giáng Sinh tự động ngẫu nhiên
+        const RANDOM_CHRISTMAS_WISHES = [
+            'Chúc bạn một mùa Giáng Sinh an lành, ấm áp bên gia đình và những người thân yêu. Mong mọi điều ước tốt đẹp nhất sẽ sớm thành hiện thực!',
+            'Merry Christmas! Chúc trái tim bạn luôn tràn đầy yêu thương, niềm vui rạng rỡ như ánh đèn cây thông đêm Noel.',
+            'Nguyện chúc đêm Giáng Sinh mang đến cho bạn thật nhiều sức khỏe, bình an và những khoảnh khắc ngọt ngào không thể nào quên.',
+            'Chúc bạn một mùa Noel thật diệu kỳ: công việc hanh thông, nụ cười luôn nở trên môi và năm mới rực rỡ thành công!',
+            'Khi chuông Giáng Sinh ngân vang, chúc mọi muộn phiền của năm cũ tan theo bông tuyết, chỉ còn lại hạnh phúc và may mắn ở bên bạn.',
+            'Chúc bạn nhận được thật nhiều quà đẹp, những cái ôm ấm áp và thật nhiều tiếng cười trong đêm Giáng Sinh lung linh này!',
+            'Giáng Sinh an lành nhé! Cảm ơn bạn đã góp một sắc màu thật đẹp lên rừng thông nhỏ này.'
+        ];
+
+        // 30 vị trí gợi ý hài hòa trên từng cây thông (tọa độ % theo khung SVG 300x410)
+        const TREE_SLOTS = [
+            { x: 50, y: 22 }, { x: 43, y: 29 }, { x: 57, y: 29 },
+            { x: 37, y: 36 }, { x: 50, y: 35 }, { x: 63, y: 36 },
+            { x: 32, y: 43 }, { x: 44, y: 43 }, { x: 56, y: 43 }, { x: 68, y: 43 },
+            { x: 28, y: 51 }, { x: 39, y: 50 }, { x: 50, y: 51 }, { x: 61, y: 50 }, { x: 72, y: 51 },
+            { x: 24, y: 59 }, { x: 35, y: 58 }, { x: 46, y: 59 }, { x: 56, y: 58 }, { x: 66, y: 59 }, { x: 76, y: 59 },
+            { x: 21, y: 67 }, { x: 32, y: 67 }, { x: 43, y: 66 }, { x: 54, y: 67 }, { x: 65, y: 66 }, { x: 76, y: 67 },
+            { x: 27, y: 74 }, { x: 48, y: 74 }, { x: 70, y: 74 }
+        ];
+
+        /* ==========================================================================
+           2. BIỂU TƯỢNG SVG CHO 3 LOẠI VẬT PHẨM & CÂY THÔNG
+           ========================================================================== */
+        const ORNAMENT_META = {
+            bell: { label: 'Chuông vàng', emoji: '🔔' },
+            sock: { label: 'Tất đỏ', emoji: '🧦' },
+            letter: { label: 'Thiệp thư', emoji: '✉️' }
+        };
+
+        function getOrnamentSvg(type) {
+            if (type === 'bell') {
+                return `
+                <svg viewBox="0 0 64 68" class="w-full h-full drop-shadow">
+                    <line x1="32" y1="2" x2="32" y2="12" stroke="#fde68a" stroke-width="2.5"/>
+                    <circle cx="32" cy="13" r="4" fill="#ef4444" stroke="#fecaca" stroke-width="1.2"/>
+                    <path d="M32 15 C20 15 16 25 14 39 L9 49 H55 L50 39 C48 25 44 15 32 15 Z" fill="url(#bellGrad)" stroke="#fef08a" stroke-width="2"/>
+                    <ellipse cx="32" cy="49" rx="22" ry="4.5" fill="#b45309"/>
+                    <circle cx="32" cy="54" r="5.5" fill="#fde047" stroke="#92400e" stroke-width="1.5"/>
+                    <path d="M22 25 C20 31 19 37 18 42" stroke="#fffbeb" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+                    <defs>
+                        <linearGradient id="bellGrad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#fef08a"/>
+                            <stop offset="50%" stop-color="#f59e0b"/>
+                            <stop offset="100%" stop-color="#b45309"/>
+                        </linearGradient>
+                    </defs>
+                </svg>`;
+            }
+            if (type === 'sock') {
+                return `
+                <svg viewBox="0 0 64 68" class="w-full h-full drop-shadow">
+                    <line x1="32" y1="2" x2="32" y2="10" stroke="#fde68a" stroke-width="2.5"/>
+                    <path d="M22 16 H44 V39 C44 47 39 54 27 56 C18 57 12 52 13 45 C14 39 22 37 22 34 Z" fill="#dc2626" stroke="#fecaca" stroke-width="1.8"/>
+                    <path d="M13 45 C14 40 20 39 22 43 C23 48 19 54 15 53 C12 51 12 48 13 45 Z" fill="#f8fafc" opacity="0.9"/>
+                    <rect x="19" y="10" width="28" height="10" rx="4.5" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+                    <circle cx="35" cy="30" r="2.5" fill="#fde047"/>
+                    <circle cx="30" cy="44" r="2.2" fill="#fde047"/>
+                </svg>`;
+            }
+            return `
+            <svg viewBox="0 0 64 68" class="w-full h-full drop-shadow">
+                <line x1="32" y1="2" x2="32" y2="14" stroke="#fde68a" stroke-width="2.5"/>
+                <rect x="10" y="16" width="44" height="34" rx="5" fill="#fffbeb" stroke="#f59e0b" stroke-width="2"/>
+                <path d="M11 18 L32 35 L53 18" fill="none" stroke="#d97706" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M11 48 L25 34 M53 48 L39 34" stroke="#fcd34d" stroke-width="1.6"/>
+                <circle cx="32" cy="34" r="6" fill="#dc2626" stroke="#fef08a" stroke-width="1.5"/>
+                <path d="M29.5 34 L31.2 35.8 L34.8 32" fill="none" stroke="#fef08a" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>`;
+        }
+
+        function createTreeSvg(treeIdx) {
+            return `
+            <svg viewBox="0 0 300 410" class="w-full h-full select-none pointer-events-none">
+                <defs>
+                    <linearGradient id="pineDark_${treeIdx}" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#15803d"/>
+                        <stop offset="100%" stop-color="#064e3b"/>
+                    </linearGradient>
+                    <linearGradient id="pineMid_${treeIdx}" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#22c55e"/>
+                        <stop offset="100%" stop-color="#14532d"/>
+                    </linearGradient>
+                    <linearGradient id="trunkGrad_${treeIdx}" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stop-color="#451a03"/>
+                        <stop offset="50%" stop-color="#78350f"/>
+                        <stop offset="100%" stop-color="#451a03"/>
+                    </linearGradient>
+                </defs>
+                <!-- Bóng cây trên nền tuyết -->
+                <ellipse cx="150" cy="382" rx="92" ry="16" fill="rgba(15, 23, 42, 0.24)"/>
+                <!-- Thân gỗ -->
+                <rect x="131" y="320" width="38" height="62" rx="6" fill="url(#trunkGrad_${treeIdx})"/>
+
+                <!-- Tầng lá 4 (dưới cùng) -->
+                <polygon points="150,210 26,336 274,336" fill="url(#pineDark_${treeIdx})"/>
+                <polygon points="150,216 42,326 258,326" fill="url(#pineMid_${treeIdx})" opacity="0.65"/>
+                <!-- Tầng lá 3 -->
+                <polygon points="150,150 48,268 252,268" fill="url(#pineDark_${treeIdx})"/>
+                <polygon points="150,156 64,258 236,258" fill="url(#pineMid_${treeIdx})" opacity="0.72"/>
+                <!-- Tầng lá 2 -->
+                <polygon points="150,96 74,202 226,202" fill="url(#pineDark_${treeIdx})"/>
+                <polygon points="150,102 88,194 212,194" fill="url(#pineMid_${treeIdx})" opacity="0.78"/>
+                <!-- Tầng lá 1 (đỉnh) -->
+                <polygon points="150,48 100,138 200,138" fill="url(#pineMid_${treeIdx})"/>
+
+                <!-- Dây kim tuyến uốn lượn -->
+                <path d="M108 122 Q150 144 192 122" fill="none" stroke="#fde68a" stroke-width="2.2" opacity="0.75"/>
+                <path d="M84 185 Q150 214 216 185" fill="none" stroke="#fde68a" stroke-width="2.4" opacity="0.75"/>
+                <path d="M58 252 Q150 286 242 252" fill="none" stroke="#fde68a" stroke-width="2.6" opacity="0.75"/>
+                <path d="M40 315 Q150 348 260 315" fill="none" stroke="#fde68a" stroke-width="2.6" opacity="0.7"/>
+
+                <!-- Đèn nhấp nháy -->
+                <circle cx="122" cy="128" r="4" fill="#fde047" class="fairy-light"/>
+                <circle cx="152" cy="134" r="4" fill="#f87171" class="fairy-light delay-1"/>
+                <circle cx="180" cy="127" r="4" fill="#38bdf8" class="fairy-light delay-2"/>
+
+                <circle cx="98" cy="192" r="4.5" fill="#38bdf8" class="fairy-light delay-2"/>
+                <circle cx="134" cy="201" r="4.5" fill="#fde047" class="fairy-light"/>
+                <circle cx="170" cy="200" r="4.5" fill="#f472b6" class="fairy-light delay-3"/>
+                <circle cx="204" cy="190" r="4.5" fill="#fde047" class="fairy-light delay-1"/>
+
+                <circle cx="78" cy="259" r="5" fill="#f87171" class="fairy-light delay-1"/>
+                <circle cx="118" cy="270" r="5" fill="#38bdf8" class="fairy-light delay-3"/>
+                <circle cx="156" cy="272" r="5" fill="#fde047" class="fairy-light"/>
+                <circle cx="195" cy="268" r="5" fill="#4ade80" class="fairy-light delay-2"/>
+                <circle cx="228" cy="257" r="5" fill="#fde047" class="fairy-light delay-1"/>
+
+                <circle cx="66" cy="322" r="5" fill="#fde047" class="fairy-light delay-3"/>
+                <circle cx="112" cy="332" r="5" fill="#f87171" class="fairy-light"/>
+                <circle cx="155" cy="334" r="5" fill="#38bdf8" class="fairy-light delay-2"/>
+                <circle cx="198" cy="330" r="5" fill="#fde047" class="fairy-light delay-1"/>
+                <circle cx="238" cy="320" r="5" fill="#f472b6" class="fairy-light delay-3"/>
+
+                <!-- Ngôi sao vàng đỉnh cây -->
+                <polygon class="tree-top-star"
+                         points="150,12 157,30 176,30 161,41 167,59 150,48 133,59 139,41 124,30 143,30"
+                         fill="#fde047" stroke="#fffbeb" stroke-width="1.8"/>
+            </svg>`;
+        }
+
+        /* ==========================================================================
+           3. TIỆN ÍCH HIỂN THỊ, TOAST & LƯU TRỮ NGẦM
+           ========================================================================== */
+        function showToast(message) {
+            const container = document.getElementById('toastContainer');
+            const el = document.createElement('div');
+            el.className = 'toast-item';
+            el.textContent = message;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
+                el.style.opacity = '0';
+                el.style.transform = 'translateY(8px)';
+                setTimeout(() => el.remove(), 380);
+            }, 3200);
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatTimeVn(ts) {
+            try {
+                return new Date(ts).toLocaleString('vi-VN', {
+                    day: '2-digit', month: '2-digit', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit'
+                });
+            } catch {
+                return '';
+            }
+        }
+
+        function isChristmasUnlocked() {
+            if (forestConfig.earlyUnlock) return true;
+            const now = new Date();
+            return (now.getMonth() === 11 && now.getDate() >= 25);
+        }
+
+        function getNextChristmasCountdown() {
+            const now = new Date();
+            let year = now.getFullYear();
+            let target = new Date(year, 11, 25, 0, 0, 0);
+            if (now > target) {
+                target = new Date(year + 1, 11, 25, 0, 0, 0);
+            }
+            const diff = Math.max(0, target - now);
+            const days = Math.floor(diff / 86400000);
+            const hrs = Math.floor((diff % 86400000) / 3600000);
+            const mins = Math.floor((diff % 3600000) / 60000);
+            return `⏳ Còn ${days} ngày ${hrs} giờ ${mins} phút nữa đến 25/12`;
+        }
+
+        // Đặt lại đánh dấu người đã trang trí khi cây trống 0 vật phẩm
+        function resetDecoratedRecordsIfEmpty() {
+            if (ornamentsList.length > 0) return;
+            localStorage.removeItem(`rtgs_decorated_${currentRoomId}`);
+            let changed = false;
+            if (currentParticipant && currentParticipant.hasDecorated) {
+                currentParticipant.hasDecorated = false;
+                currentParticipant.ornamentId = '';
+                currentParticipant.ornamentType = '';
+                currentParticipant.treeNumber = '';
+                currentParticipant.positionText = '';
+                changed = true;
+            }
+            participantsList.forEach(p => {
+                if (p.hasDecorated || p.ornamentId) {
+                    p.hasDecorated = false;
+                    p.ornamentId = '';
+                    p.ornamentType = '';
+                    p.treeNumber = '';
+                    p.positionText = '';
+                    p.wish = '';
+                    changed = true;
+                }
+            });
+            if (changed) {
+                renderParticipantsTable();
+                syncExcelFileIfLinked();
+            }
+        }
+
+        function saveAllLocalState() {
+            try {
+                const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+                const allRooms = raw ? JSON.parse(raw) : {};
+                allRooms[currentRoomId] = {
+                    forestConfig: {
+                        treeCount: forestConfig.treeCount,
+                        earlyUnlock: forestConfig.earlyUnlock,
+                        adminPassword: forestConfig.adminPassword,
+                        hostChristmasWish: forestConfig.hostChristmasWish || '',
+                        customMusicUrl: forestConfig.customMusicUrl || '',
+                        customMusicName: forestConfig.customMusicName || ''
+                    },
+                    ornamentsList: ornamentsList,
+                    participantsList: participantsList,
+                    musicPrefs: {
+                        volumeLevel: volumeLevel,
+                        currentTrackIdx: currentTrackIdx,
+                        isMuted: isMuted
+                    },
+                    draft: {
+                        author: document.getElementById('ornamentAuthorInput')?.value || '',
+                        message: document.getElementById('ornamentMessageInput')?.value || ''
+                    },
+                    updatedAt: Date.now()
+                };
+                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allRooms));
+                localStorage.setItem('rtgs_host_id', hostServerId);
+            } catch (err) {
+                console.warn('Storage error:', err);
+            }
+        }
+
+        function loadLocalStateForRoom(roomId) {
+            try {
+                const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+                if (!raw) return;
+                const allRooms = JSON.parse(raw);
+                const roomData = allRooms[roomId];
+                if (!roomData) return;
+
+                if (roomData.forestConfig) {
+                    forestConfig.treeCount = Math.min(6, Math.max(1, Number(roomData.forestConfig.treeCount) || 3));
+                    forestConfig.earlyUnlock = Boolean(roomData.forestConfig.earlyUnlock);
+                    if (roomData.forestConfig.adminPassword) forestConfig.adminPassword = roomData.forestConfig.adminPassword;
+                    if (typeof roomData.forestConfig.hostChristmasWish === 'string') {
+                        forestConfig.hostChristmasWish = roomData.forestConfig.hostChristmasWish;
+                    }
+                    if (typeof roomData.forestConfig.customMusicUrl === 'string') {
+                        forestConfig.customMusicUrl = roomData.forestConfig.customMusicUrl;
+                    }
+                    if (typeof roomData.forestConfig.customMusicName === 'string') {
+                        forestConfig.customMusicName = roomData.forestConfig.customMusicName;
+                    }
+                }
+                if (Array.isArray(roomData.ornamentsList)) {
+                    ornamentsList = roomData.ornamentsList;
+                }
+                if (Array.isArray(roomData.participantsList)) {
+                    participantsList = roomData.participantsList;
+                }
+                if (roomData.musicPrefs) {
+                    if (typeof roomData.musicPrefs.volumeLevel === 'number') {
+                        volumeLevel = roomData.musicPrefs.volumeLevel;
+                        document.getElementById('volumeSlider').value = Math.round(volumeLevel * 100);
+                        document.getElementById('volumeLabel').textContent = Math.round(volumeLevel * 100) + '%';
+                    }
+                    if (typeof roomData.musicPrefs.currentTrackIdx === 'number') {
+                        currentTrackIdx = roomData.musicPrefs.currentTrackIdx % TRACKS.length;
+                    }
+                    isMuted = Boolean(roomData.musicPrefs.isMuted);
+                    document.getElementById('btnMuteMusic').textContent = isMuted ? '🔇' : '🔊';
+                }
+                if (roomData.draft) {
+                    const msgEl = document.getElementById('ornamentMessageInput');
+                    if (msgEl && roomData.draft.message) msgEl.value = roomData.draft.message;
+                }
+                resetDecoratedRecordsIfEmpty();
+            } catch (err) {
+                console.warn('Load storage error:', err);
+            }
+        }
+
+        // Lưu ngầm khi đóng trang / chuyển tab / định kỳ 15s
+        window.addEventListener('beforeunload', () => {
+            saveAllLocalState();
+            notifyServerBeforeUnload();
+        });
+        window.addEventListener('pagehide', saveAllLocalState);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') saveAllLocalState();
+        });
+        setInterval(saveAllLocalState, 15000);
+
+        /* ==========================================================================
+           4. HỆ THỐNG MÁY CHỦ XUYÊN MỌI MẠNG INTERNET (DUAL-ENGINE)
+              - Tầng 1 (Chính): Cloud Relay MQTT over WSS (EMQX + HiveMQ)
+                -> Kết nối trực tiếp qua giao thức TLS WebSocket, xuyên 100% 4G/5G/Wi-Fi khác nhà mạng!
+              - Tầng 2 (Dự phòng): PeerJS WebRTC tăng cường STUN + TURN cổng 443
+                -> Tự động tiếp quản nếu mạng chặn cổng 8084/8884.
+              - Tầng 3: BroadcastChannel đồng bộ tức thời giữa các tab cùng máy.
+           ========================================================================== */
+        const MQTT_BROKERS = [
+            { id: 'emqx', name: 'EMQX Cloud WSS', url: 'wss://broker.emqx.io:8084/mqtt' },
+            { id: 'hivemq', name: 'HiveMQ Cloud WSS', url: 'wss://broker.hivemq.com:8884/mqtt' }
+        ];
+
+        const WEBRTC_ICE_CONFIG = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun.cloudflare.com:3478' },
+                // OpenRelay TURN hỗ trợ UDP, TCP và TLS cổng 443 xuyên tường lửa & CGNAT 4G/5G
+                {
+                    urls: 'turn:openrelay.metered.ca:80',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                },
+                {
+                    urls: 'turn:openrelay.metered.ca:443',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                },
+                {
+                    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                }
+            ],
+            iceCandidatePoolSize: 6
+        };
+
+        const tabChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('rtgs_sync_v4') : null;
+        if (tabChannel) {
+            tabChannel.onmessage = (e) => {
+                const msg = e.data;
+                if (!msg || msg.roomId !== currentRoomId || msg.sender === myClientId) return;
+                if (msg.type === 'STATE_UPDATE') {
+                    applyPublicForestState(msg.payload, false);
+                }
+            };
+        }
+
+        // Biến quản lý kết nối Host & Client
+        let hostMqttClients = [];           // Host kết nối song song cả EMQX & HiveMQ để client ở bất kỳ mạng nào cũng gặp được
+        let hostPeer = null;                // PeerJS backup cho Host
+        let hostPeerConns = new Map();      // peerId -> DataConnection
+        let activeRelayClients = new Map(); // clientId -> { lastSeen, name, transport }
+        let hostCleanupTimer = null;
+
+        let clientMqttClients = [];         // Client kết nối WSS Cloud Relay
+        let clientPeer = null;              // PeerJS backup cho Client
+        let clientPeerConn = null;
+        let clientHeartbeatTimer = null;
+        let clientConnectedToBroker = false;
+        let clientHostOnline = false;
+        let clientActiveTransport = '';
+        let clientPendingQueue = [];        // Hàng đợi tin nhắn chờ gửi nếu mạng đang nối lại
+        const processedMsgIds = new Set();
+
+        function makeMsgId() {
+            return myClientId + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+        }
+
+        function markMsgProcessed(msgId) {
+            if (!msgId) return false;
+            if (processedMsgIds.has(msgId)) return true;
+            processedMsgIds.add(msgId);
+            if (processedMsgIds.size > 400) {
+                const first = processedMsgIds.values().next().value;
+                processedMsgIds.delete(first);
+            }
+            return false;
+        }
+
+        function getTopicPrefix(serverId) {
+            const safe = String(serverId || 'noel-2026').replace(/[^a-zA-Z0-9_-]/g, '');
+            return `rtgs/xnet/v2/${safe}`;
+        }
+
+        // Gói dữ liệu công khai (KHÔNG chứa mật khẩu Admin và KHÔNG chứa danh sách IP người khác)
+        function buildPublicStateSnapshot() {
+            return {
+                roomId: currentRoomId,
+                hostId: hostServerId,
+                ts: Date.now(),
+                forestConfig: {
+                    treeCount: forestConfig.treeCount,
+                    earlyUnlock: forestConfig.earlyUnlock,
+                    hostChristmasWish: forestConfig.hostChristmasWish || '',
+                    customMusicUrl: forestConfig.customMusicUrl || '',
+                    customMusicName: forestConfig.customMusicName || ''
+                },
+                ornamentsList: ornamentsList.map(o => ({
+                    id: o.id,
+                    type: o.type,
+                    author: o.author,
+                    message: o.message,
+                    treeIdx: o.treeIdx,
+                    slotIdx: o.slotIdx,
+                    xPct: o.xPct,
+                    yPct: o.yPct,
+                    createdAt: o.createdAt,
+                    participantId: o.participantId || ''
+                }))
+            };
+        }
+
+        function applyPublicForestState(snapshot, silent = false) {
+            if (!snapshot) return;
+            const prevCount = ornamentsList.length;
+            const prevTrees = forestConfig.treeCount;
+
+            if (snapshot.forestConfig) {
+                forestConfig.treeCount = Math.min(6, Math.max(1, Number(snapshot.forestConfig.treeCount) || 3));
+                forestConfig.earlyUnlock = Boolean(snapshot.forestConfig.earlyUnlock);
+                if (typeof snapshot.forestConfig.hostChristmasWish === 'string') {
+                    forestConfig.hostChristmasWish = snapshot.forestConfig.hostChristmasWish;
+                }
+                if (typeof snapshot.forestConfig.customMusicUrl === 'string') {
+                    forestConfig.customMusicUrl = snapshot.forestConfig.customMusicUrl;
+                }
+                if (typeof snapshot.forestConfig.customMusicName === 'string') {
+                    forestConfig.customMusicName = snapshot.forestConfig.customMusicName;
+                }
+            }
+
+            if (Array.isArray(snapshot.ornamentsList)) {
+                ornamentsList = snapshot.ornamentsList;
+            }
+
+            if (prevTrees !== forestConfig.treeCount) {
+                renderForest();
+            }
+            renderAllOrnaments();
+            resetDecoratedRecordsIfEmpty();
+            updateHeaderStats();
+            updateAdminUI();
+            syncCustomMusicSource();
+            saveAllLocalState();
+
+            if (!silent && ornamentsList.length > prevCount) {
+                const newest = ornamentsList[ornamentsList.length - 1];
+                if (newest && (!currentParticipant || newest.participantId !== currentParticipant.id)) {
+                    showToast(`✨ ${newest.author} vừa treo một ${ORNAMENT_META[newest.type]?.label || 'món quà'} mới!`);
+                }
+            }
+        }
+
+        function broadcastStateFromHost() {
+            const snapshot = buildPublicStateSnapshot();
+            if (tabChannel) {
+                tabChannel.postMessage({ type: 'STATE_UPDATE', roomId: currentRoomId, sender: myClientId, payload: snapshot });
+            }
+            if (!isHostingServer) return;
+
+            const topicState = `${getTopicPrefix(hostServerId)}/state`;
+            const payloadStr = JSON.stringify(snapshot);
+
+            // 1. Phát qua tất cả kênh Cloud Relay WSS (retained = true để máy mới vào nhận ngay)
+            hostMqttClients.forEach(entry => {
+                if (entry.client && entry.client.connected) {
+                    try {
+                        entry.client.publish(topicState, payloadStr, { qos: 0, retain: true });
+                    } catch (e) { console.warn('MQTT publish err:', e); }
+                }
+            });
+
+            // 2. Phát qua kênh PeerJS WebRTC STUN/TURN dự phòng
+            hostPeerConns.forEach((conn, peerId) => {
+                if (conn && conn.open) {
+                    try {
+                        conn.send({ type: 'STATE_UPDATE', payload: snapshot });
+                    } catch (e) { hostPeerConns.delete(peerId); }
+                }
+            });
+        }
+
+        function publishHostPresence(isOnline) {
+            const topicPresence = `${getTopicPrefix(hostServerId)}/presence`;
+            const payload = JSON.stringify({
+                online: isOnline,
+                hostId: hostServerId,
+                roomId: currentRoomId,
+                clients: getConnectedClientCount(),
+                ts: Date.now()
+            });
+            hostMqttClients.forEach(entry => {
+                if (entry.client && entry.client.connected) {
+                    try {
+                        entry.client.publish(topicPresence, payload, { qos: 0, retain: true });
+                    } catch {}
+                }
+            });
+        }
+
+        function getConnectedClientCount() {
+            const ids = new Set();
+            const now = Date.now();
+            activeRelayClients.forEach((info, cid) => {
+                if (now - info.lastSeen < 55000) ids.add(cid);
+            });
+            hostPeerConns.forEach((conn, pid) => {
+                if (conn && conn.open) ids.add(pid);
+            });
+            return ids.size;
+        }
+
+        // Xử lý tin nhắn từ thiết bị Client gửi lên Máy chủ (Host)
+        function handleHostIncomingMessage(msg, transportName, replyAckFn) {
+            if (!msg || !msg.type) return;
+            if (msg.msgId && markMsgProcessed(msg.msgId)) {
+                if (replyAckFn) replyAckFn({ type: 'ACK', msgId: msg.msgId });
+                return;
+            }
+
+            const cid = msg.clientId || ('anon_' + Math.random().toString(36).slice(2, 7));
+            if (msg.type === 'BYE') {
+                activeRelayClients.delete(cid);
+                updateServerStatusUI();
+                return;
+            }
+
+            activeRelayClients.set(cid, {
+                lastSeen: Date.now(),
+                name: msg.participant?.fullName || activeRelayClients.get(cid)?.name || 'Khách',
+                transport: transportName
+            });
+
+            if (msg.type === 'HELLO' || msg.type === 'REQ_STATE' || msg.type === 'PING') {
+                if (msg.type !== 'PING') {
+                    broadcastStateFromHost();
+                }
+                if (replyAckFn) {
+                    replyAckFn({ type: 'ACK', msgId: msg.msgId, state: msg.type === 'HELLO' ? buildPublicStateSnapshot() : undefined });
+                }
+                updateServerStatusUI();
+                return;
+            }
+
+            if (msg.type === 'JOIN_PARTICIPANT' && msg.participant) {
+                upsertParticipantRecord(msg.participant);
+                showToast(`🚪 ${msg.participant.fullName} vừa vào rừng thông (${transportName})`);
+                if (replyAckFn) replyAckFn({ type: 'ACK', msgId: msg.msgId });
+                updateServerStatusUI();
+                return;
+            }
+
+            if (msg.type === 'UPDATE_PARTICIPANT_IP' && msg.participantId && msg.ip) {
+                const p = participantsList.find(item => item.id === msg.participantId);
+                if (p) {
+                    p.ip = msg.ip;
+                    renderParticipantsTable();
+                    saveAllLocalState();
+                    syncExcelFileIfLinked();
+                }
+                if (replyAckFn) replyAckFn({ type: 'ACK', msgId: msg.msgId });
+                return;
+            }
+
+            if (msg.type === 'ADD_ORNAMENT' && msg.ornament) {
+                const exists = ornamentsList.some(o => o.id === msg.ornament.id);
+                if (!exists) {
+                    ornamentsList.push(msg.ornament);
+                    if (msg.participant) {
+                        upsertParticipantRecord(msg.participant);
+                    }
+                    linkOrnamentToParticipant(msg.ornament);
+                    renderAllOrnaments();
+                    updateHeaderStats();
+                    renderManageList();
+                    renderParticipantsTable();
+                    saveAllLocalState();
+                    syncExcelFileIfLinked();
+                    broadcastStateFromHost();
+                    showToast(`🎄 ${msg.ornament.author} vừa treo ${ORNAMENT_META[msg.ornament.type]?.label || 'vật phẩm'}!`);
+                }
+                if (replyAckFn) replyAckFn({ type: 'ACK', msgId: msg.msgId });
+                return;
+            }
+        }
+
+        // BẬT MÁY CHỦ CHỦ RỪNG (HOST) — Xuyên mọi mạng
+        function startHostServer(customId) {
+            if (!isAdmin) {
+                showToast('🔒 Vui lòng đăng nhập Admin để bật Máy chủ.');
+                return;
+            }
+            if (customId) {
+                hostServerId = customId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'noel-2026';
+                localStorage.setItem('rtgs_host_id', hostServerId);
+            }
+            stopHostServer(true);
+            isHostingServer = true;
+            activeRelayClients.clear();
+
+            const prefix = getTopicPrefix(hostServerId);
+            const inboxTopic = `${prefix}/inbox`;
+            const presenceTopic = `${prefix}/presence`;
+
+            // 1. Kết nối song song các Cloud Relay WSS (EMQX + HiveMQ)
+            if (typeof window.mqtt !== 'undefined') {
+                MQTT_BROKERS.forEach(broker => {
+                    try {
+                        const mqttClient = window.mqtt.connect(broker.url, {
+                            clientId: `rtgs_host_${hostServerId}_${broker.id}_${Math.random().toString(36).slice(2, 7)}`,
+                            clean: true,
+                            connectTimeout: 8000,
+                            reconnectPeriod: 3500,
+                            keepalive: 30,
+                            will: {
+                                topic: presenceTopic,
+                                payload: JSON.stringify({ online: false, hostId: hostServerId, ts: Date.now() }),
+                                qos: 0,
+                                retain: true
+                            }
+                        });
+
+                        const entry = { broker, client: mqttClient, connected: false };
+                        hostMqttClients.push(entry);
+
+                        mqttClient.on('connect', () => {
+                            entry.connected = true;
+                            mqttClient.subscribe(inboxTopic, { qos: 0 });
+                            publishHostPresence(true);
+                            broadcastStateFromHost();
+                            updateServerStatusUI();
+                        });
+
+                        mqttClient.on('close', () => {
+                            entry.connected = false;
+                            updateServerStatusUI();
+                        });
+
+                        mqttClient.on('error', () => {
+                            entry.connected = false;
+                        });
+
+                        mqttClient.on('message', (topic, messageBuf) => {
+                            if (topic !== inboxTopic) return;
+                            try {
+                                const msg = JSON.parse(messageBuf.toString());
+                                handleHostIncomingMessage(msg, broker.name, (ackPayload) => {
+                                    if (msg.clientId && mqttClient.connected) {
+                                        mqttClient.publish(`${prefix}/ack/${msg.clientId}`, JSON.stringify(ackPayload), { qos: 0, retain: false });
+                                    }
+                                });
+                            } catch (e) { console.warn('Bad inbox JSON:', e); }
+                        });
+                    } catch (err) {
+                        console.warn('MQTT host init fail:', broker.id, err);
+                    }
+                });
+            }
+
+            // 2. Bật kênh dự phòng PeerJS WebRTC STUN + TURN cổng 443
+            if (typeof window.Peer !== 'undefined') {
+                try {
+                    const peerFullId = `rtgs-host-${hostServerId}`;
+                    hostPeer = new window.Peer(peerFullId, {
+                        config: WEBRTC_ICE_CONFIG,
+                        debug: 0
+                    });
+
+                    hostPeer.on('open', () => {
+                        updateServerStatusUI();
+                    });
+
+                    hostPeer.on('connection', (conn) => {
+                        hostPeerConns.set(conn.peer, conn);
+                        conn.on('open', () => {
+                            conn.send({ type: 'STATE_UPDATE', payload: buildPublicStateSnapshot() });
+                            updateServerStatusUI();
+                        });
+                        conn.on('data', (msg) => {
+                            handleHostIncomingMessage(msg, 'WebRTC TURN', (ackPayload) => {
+                                if (conn.open) conn.send(ackPayload);
+                            });
+                        });
+                        conn.on('close', () => {
+                            hostPeerConns.delete(conn.peer);
+                            updateServerStatusUI();
+                        });
+                    });
+
+                    hostPeer.on('error', () => {
+                        // Cloud Relay WSS vẫn hoạt động chính nên không làm gián đoạn
+                    });
+                } catch (err) {
+                    console.warn('PeerJS host backup error:', err);
+                }
+            }
+
+            // Dọn các máy khách hết hạn mỗi 15s
+            hostCleanupTimer = setInterval(() => {
+                const now = Date.now();
+                let removed = false;
+                activeRelayClients.forEach((info, cid) => {
+                    if (now - info.lastSeen > 55000) {
+                        activeRelayClients.delete(cid);
+                        removed = true;
+                    }
+                });
+                if (removed) {
+                    publishHostPresence(true);
+                    updateServerStatusUI();
+                }
+            }, 15000);
+
+            updateServerStatusUI();
+            showToast(`🌐 Đã bật Máy chủ xuyên mạng (${hostServerId})! Mọi thiết bị 4G/5G/Wi-Fi đều có thể truy cập.`);
+        }
+
+        function stopHostServer(silent = false) {
+            if (isHostingServer) {
+                publishHostPresence(false);
+            }
+            isHostingServer = false;
+            if (hostCleanupTimer) {
+                clearInterval(hostCleanupTimer);
+                hostCleanupTimer = null;
+            }
+            hostMqttClients.forEach(entry => {
+                try { entry.client.end(true); } catch {}
+            });
+            hostMqttClients = [];
+            hostPeerConns.forEach(conn => {
+                try { conn.close(); } catch {}
+            });
+            hostPeerConns.clear();
+            if (hostPeer) {
+                try { hostPeer.destroy(); } catch {}
+                hostPeer = null;
+            }
+            activeRelayClients.clear();
+            updateServerStatusUI();
+            if (!silent) showToast('⏹️ Đã tắt Máy chủ.');
+        }
+
+        // KẾT NỐI CLIENT TỚI MÁY CHỦ XUYÊN MẠNG (KHI MỞ LINK CÓ ?host=...)
+        function connectToHostServer(hostId) {
+            if (!hostId || isHostingServer) return;
+            disconnectFromHostServer();
+
+            const prefix = getTopicPrefix(hostId);
+            const stateTopic = `${prefix}/state`;
+            const presenceTopic = `${prefix}/presence`;
+            const ackTopic = `${prefix}/ack/${myClientId}`;
+
+            clientConnectedToBroker = false;
+            clientHostOnline = false;
+            clientActiveTransport = '';
+            updateServerStatusUI();
+
+            const gateNotice = document.getElementById('gateServerNotice');
+            if (gateNotice) {
+                gateNotice.classList.remove('hidden');
+                gateNotice.textContent = `🌐 Đang kết nối máy chủ "${hostId}" xuyên mạng...`;
+            }
+
+            // 1. Kết nối Cloud Relay WSS (ưu tiên EMQX, tự dự phòng sang HiveMQ sau 3.5s nếu chưa nối)
+            function startClientMqttBroker(broker) {
+                if (typeof window.mqtt === 'undefined') return;
+                try {
+                    const mClient = window.mqtt.connect(broker.url, {
+                        clientId: `rtgs_cli_${myClientId}_${broker.id}`,
+                        clean: true,
+                        connectTimeout: 7500,
+                        reconnectPeriod: 3500,
+                        keepalive: 25
+                    });
+
+                    const entry = { broker, client: mClient, connected: false };
+                    clientMqttClients.push(entry);
+
+                    mClient.on('connect', () => {
+                        entry.connected = true;
+                        clientConnectedToBroker = true;
+                        if (!clientActiveTransport) clientActiveTransport = broker.name;
+
+                        mClient.subscribe([stateTopic, presenceTopic, ackTopic], { qos: 0 });
+                        sendToHost({
+                            type: 'HELLO',
+                            clientId: myClientId,
+                            participant: currentParticipant
+                        });
+                        flushClientPendingQueue();
+                        updateServerStatusUI();
+                    });
+
+                    mClient.on('message', (topic, buf) => {
+                        try {
+                            const data = JSON.parse(buf.toString());
+                            if (topic === stateTopic) {
+                                clientHostOnline = true;
+                                applyPublicForestState(data, false);
+                                updateServerStatusUI();
+                            } else if (topic === presenceTopic) {
+                                clientHostOnline = Boolean(data.online);
+                                updateServerStatusUI();
+                            } else if (topic === ackTopic) {
+                                clientHostOnline = true;
+                                if (data.msgId) {
+                                    clientPendingQueue = clientPendingQueue.filter(item => item.msgId !== data.msgId);
+                                }
+                                if (data.state) {
+                                    applyPublicForestState(data.state, true);
+                                }
+                                updateServerStatusUI();
+                            }
+                        } catch (e) { console.warn('Client parse err:', e); }
+                    });
+
+                    mClient.on('close', () => {
+                        entry.connected = false;
+                        clientConnectedToBroker = clientMqttClients.some(x => x.connected);
+                        updateServerStatusUI();
+                    });
+                } catch (err) {
+                    console.warn('Client MQTT err:', broker.id, err);
+                }
+            }
+
+            // Mở EMQX trước; sau 3.5 giây nếu chưa nối được thì mở thêm HiveMQ
+            startClientMqttBroker(MQTT_BROKERS[0]);
+            setTimeout(() => {
+                if (!clientConnectedToBroker && targetHostServerId === hostId && !isHostingServer) {
+                    startClientMqttBroker(MQTT_BROKERS[1]);
+                }
+            }, 3500);
+
+            // 2. Kênh dự phòng PeerJS WebRTC STUN + TURN cổng 443 (chạy song song âm thầm)
+            setTimeout(() => {
+                if (clientHostOnline || isHostingServer || typeof window.Peer === 'undefined') return;
+                try {
+                    clientPeer = new window.Peer(undefined, {
+                        config: WEBRTC_ICE_CONFIG,
+                        debug: 0
+                    });
+                    clientPeer.on('open', () => {
+                        const conn = clientPeer.connect(`rtgs-host-${hostId}`, { reliable: true });
+                        clientPeerConn = conn;
+                        conn.on('open', () => {
+                            clientHostOnline = true;
+                            if (!clientActiveTransport) clientActiveTransport = 'WebRTC TURN 443';
+                            conn.send({ type: 'HELLO', msgId: makeMsgId(), clientId: myClientId, participant: currentParticipant });
+                            flushClientPendingQueue();
+                            updateServerStatusUI();
+                        });
+                        conn.on('data', (msg) => {
+                            if (msg && msg.type === 'STATE_UPDATE' && msg.payload) {
+                                clientHostOnline = true;
+                                applyPublicForestState(msg.payload, false);
+                                updateServerStatusUI();
+                            } else if (msg && msg.type === 'ACK' && msg.msgId) {
+                                clientPendingQueue = clientPendingQueue.filter(item => item.msgId !== msg.msgId);
+                            }
+                        });
+                        conn.on('close', () => {
+                            clientPeerConn = null;
+                            updateServerStatusUI();
+                        });
+                    });
+                } catch {}
+            }, 2200);
+
+            // Nhịp tim duy trì trạng thái kết nối mỗi 18 giây
+            clientHeartbeatTimer = setInterval(() => {
+                if (clientConnectedToBroker || (clientPeerConn && clientPeerConn.open)) {
+                    sendToHost({ type: 'PING', clientId: myClientId }, true);
+                    flushClientPendingQueue();
+                }
+            }, 18000);
+        }
+
+        function disconnectFromHostServer() {
+            if (clientHeartbeatTimer) {
+                clearInterval(clientHeartbeatTimer);
+                clientHeartbeatTimer = null;
+            }
+            clientMqttClients.forEach(entry => {
+                try { entry.client.end(true); } catch {}
+            });
+            clientMqttClients = [];
+            if (clientPeerConn) {
+                try { clientPeerConn.close(); } catch {}
+                clientPeerConn = null;
+            }
+            if (clientPeer) {
+                try { clientPeer.destroy(); } catch {}
+                clientPeer = null;
+            }
+            clientConnectedToBroker = false;
+            clientHostOnline = false;
+        }
+
+        function sendToHost(payload, skipQueue = false) {
+            if (!targetHostServerId || isHostingServer) return;
+            const msg = Object.assign({}, payload, {
+                clientId: myClientId,
+                msgId: payload.msgId || makeMsgId()
+            });
+
+            let sent = false;
+            const inboxTopic = `${getTopicPrefix(targetHostServerId)}/inbox`;
+            const serialized = JSON.stringify(msg);
+
+            clientMqttClients.forEach(entry => {
+                if (entry.client && entry.client.connected) {
+                    try {
+                        entry.client.publish(inboxTopic, serialized, { qos: 0, retain: false });
+                        sent = true;
+                    } catch {}
+                }
+            });
+
+            if (clientPeerConn && clientPeerConn.open) {
+                try {
+                    clientPeerConn.send(msg);
+                    sent = true;
+                } catch {}
+            }
+
+            if (!skipQueue && !sent) {
+                if (!clientPendingQueue.some(x => x.msgId === msg.msgId)) {
+                    clientPendingQueue.push(msg);
+                }
+            }
+        }
+
+        function flushClientPendingQueue() {
+            if (!clientPendingQueue.length) return;
+            const copy = [...clientPendingQueue];
+            copy.forEach(msg => sendToHost(msg, true));
+        }
+
+        function notifyServerBeforeUnload() {
+            if (isHostingServer) {
+                publishHostPresence(false);
+            } else if (targetHostServerId) {
+                sendToHost({ type: 'BYE', clientId: myClientId }, true);
+            }
+        }
+
+        function updateServerStatusUI() {
+            const pill = document.getElementById('headerServerPill');
+            const pillText = document.getElementById('headerServerText');
+            const retryBtn = document.getElementById('btnRetryServerMini');
+            const btnAdminServer = document.getElementById('btnToggleServer');
+            const modalBadge = document.getElementById('serverModeBadge');
+            const modalBtn = document.getElementById('btnStartStopServerModal');
+            const clientsInfo = document.getElementById('connectedClientsInfo');
+            const gateNotice = document.getElementById('gateServerNotice');
+
+            if (isHostingServer) {
+                const activeBrokerCount = hostMqttClients.filter(x => x.connected).length;
+                const clientCount = getConnectedClientCount();
+                const peerReady = Boolean(hostPeer && hostPeer.id);
+
+                pill.classList.remove('hidden');
+                retryBtn.classList.add('hidden');
+                pill.className = 'mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-[10px] text-emerald-200 flex items-center justify-between gap-1.5';
+                pillText.textContent = activeBrokerCount > 0
+                    ? `🟢 Chủ Server • ${clientCount} máy (Xuyên mạng)`
+                    : `🟡 Đang mở cổng Server...`;
+
+                if (btnAdminServer) {
+                    btnAdminServer.textContent = `🟢 Tắt Server (${clientCount})`;
+                    btnAdminServer.className = 'px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[10.5px] font-bold text-white transition truncate';
+                }
+                if (modalBadge) {
+                    modalBadge.textContent = activeBrokerCount > 0 ? 'Đang chạy xuyên mạng' : 'Đang khởi động...';
+                    modalBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/25 text-emerald-200';
+                }
+                if (modalBtn) {
+                    modalBtn.textContent = '⏹️ Tắt Server';
+                    modalBtn.className = 'px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white shrink-0';
+                }
+                if (clientsInfo) {
+                    const relayNames = hostMqttClients.filter(x => x.connected).map(x => x.broker.name).join(' + ') || 'Đang nối...';
+                    clientsInfo.innerHTML = `
+                        <div>Trạng thái: <strong class="text-emerald-300">Sẵn sàng nhận 4G/5G &amp; mọi Wi-Fi</strong></div>
+                        <div>Kênh truyền: <span class="text-amber-200">${escapeHtml(relayNames)}${peerReady ? ' + WebRTC TURN 443' : ''}</span></div>
+                        <div>Thiết bị đang kết nối: <strong class="text-white">${clientCount} máy</strong></div>
+                    `;
+                }
+            } else if (targetHostServerId) {
+                pill.classList.remove('hidden');
+                if (clientHostOnline) {
+                    pill.className = 'mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-[10px] text-emerald-200 flex items-center justify-between gap-1.5';
+                    pillText.textContent = `🌐 Đã vào Server #${targetHostServerId}`;
+                    retryBtn.classList.add('hidden');
+                    if (gateNotice) {
+                        gateNotice.classList.remove('hidden');
+                        gateNotice.textContent = `🟢 Đã kết nối máy chủ "${targetHostServerId}" xuyên mạng (${clientActiveTransport || 'WSS'})`;
+                    }
+                } else if (clientConnectedToBroker) {
+                    pill.className = 'mt-1.5 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-[10px] text-amber-200 flex items-center justify-between gap-1.5';
+                    pillText.textContent = `🟡 Đang chờ Chủ Server mở...`;
+                    retryBtn.classList.remove('hidden');
+                    if (gateNotice) {
+                        gateNotice.classList.remove('hidden');
+                        gateNotice.textContent = `🟡 Đã lên mạng Relay — đang chờ Chủ Server "${targetHostServerId}" bật máy chủ.`;
+                    }
+                } else {
+                    pill.className = 'mt-1.5 px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-[10px] text-sky-200 flex items-center justify-between gap-1.5';
+                    pillText.textContent = `🔄 Đang kết nối máy chủ...`;
+                    retryBtn.classList.remove('hidden');
+                }
+            } else {
+                pill.classList.add('hidden');
+                if (btnAdminServer) {
+                    btnAdminServer.textContent = '🌐 Bật Server';
+                    btnAdminServer.className = 'px-2 py-1 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-[10.5px] font-bold text-white transition truncate';
+                }
+                if (modalBadge) {
+                    modalBadge.textContent = 'Đang tắt';
+                    modalBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-300';
+                }
+                if (modalBtn) {
+                    modalBtn.textContent = '🚀 Bật Server';
+                    modalBtn.className = 'px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shrink-0';
+                }
+                if (clientsInfo) {
+                    clientsInfo.innerHTML = 'Trạng thái: <strong class="text-slate-300">Server đang tắt</strong>';
+                }
+            }
+        }
+
+        /* ==========================================================================
+           5. XÁC ĐỊNH ĐỊA CHỈ IP, QUẢN LÝ DATA NGƯỜI THAM GIA & FILE EXCEL .XLSX
+           ========================================================================== */
+        async function detectClientPublicIp() {
+            const endpoints = [
+                async () => {
+                    const r = await fetch('https://api.ipify.org?format=json', { cache: 'no-store' });
+                    const d = await r.json();
+                    return d.ip;
+                },
+                async () => {
+                    const r = await fetch('https://api64.ipify.org?format=json', { cache: 'no-store' });
+                    const d = await r.json();
+                    return d.ip;
+                },
+                async () => {
+                    const r = await fetch('https://ipwho.is/', { cache: 'no-store' });
+                    const d = await r.json();
+                    return d.ip;
+                }
+            ];
+
+            for (const fn of endpoints) {
+                try {
+                    const ip = await fn();
+                    if (ip) {
+                        detectedClientIp = ip;
+                        if (currentParticipant) {
+                            currentParticipant.ip = ip;
+                            upsertParticipantRecord(currentParticipant);
+                            if (targetHostServerId && !isHostingServer) {
+                                sendToHost({
+                                    type: 'UPDATE_PARTICIPANT_IP',
+                                    participantId: currentParticipant.id,
+                                    ip: ip
+                                });
+                            }
+                        }
+                        return ip;
+                    }
+                } catch {}
+            }
+            detectedClientIp = 'Không xác định (Offline)';
+            return detectedClientIp;
+        }
+
+        function upsertParticipantRecord(record) {
+            if (!record || !record.id) return;
+            const idx = participantsList.findIndex(p => p.id === record.id);
+            if (idx >= 0) {
+                participantsList[idx] = Object.assign({}, participantsList[idx], record);
+            } else {
+                participantsList.push(Object.assign({
+                    id: record.id,
+                    fullName: record.fullName || 'Khách',
+                    ip: record.ip || 'Không xác định',
+                    joinedAt: record.joinedAt || Date.now(),
+                    hasDecorated: false,
+                    ornamentId: '',
+                    ornamentType: '',
+                    treeNumber: '',
+                    positionText: '',
+                    wish: ''
+                }, record));
+            }
+            renderParticipantsTable();
+            saveAllLocalState();
+            syncExcelFileIfLinked();
+        }
+
+        function linkOrnamentToParticipant(ornament) {
+            if (!ornament) return;
+            const treeNo = (ornament.treeIdx ?? 0) + 1;
+            const slotNo = (ornament.slotIdx ?? 0) + 1;
+            const posText = `Cây #${treeNo} • Ô #${slotNo} (X:${Math.round(ornament.xPct)}%, Y:${Math.round(ornament.yPct)}%)`;
+            const typeLabel = ORNAMENT_META[ornament.type]?.label || ornament.type;
+
+            let target = participantsList.find(p => p.id === ornament.participantId);
+            if (!target) {
+                target = participantsList.find(p => p.fullName === ornament.author && !p.hasDecorated);
+            }
+            if (!target) {
+                target = {
+                    id: ornament.participantId || ('p_' + Date.now()),
+                    fullName: ornament.author,
+                    ip: ornament.ip || 'Chưa rõ',
+                    joinedAt: ornament.createdAt || Date.now()
+                };
+                participantsList.push(target);
+            }
+            target.hasDecorated = true;
+            target.ornamentId = ornament.id;
+            target.ornamentType = typeLabel;
+            target.treeNumber = `Cây #${treeNo}`;
+            target.positionText = posText;
+            target.wish = ornament.message || '';
+        }
+
+        // --- XỬ LÝ FILE EXCEL `data người tham gia.xlsx` QUA FILE SYSTEM ACCESS API ---
+        let linkedExcelHandle = null;
+
+        function openHandleDb() {
+            return new Promise((resolve, reject) => {
+                if (!window.indexedDB) return resolve(null);
+                const req = indexedDB.open(EXCEL_HANDLE_DB, 1);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains(EXCEL_HANDLE_STORE)) {
+                        db.createObjectStore(EXCEL_HANDLE_STORE);
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        async function storeExcelHandle(handle) {
+            try {
+                const db = await openHandleDb();
+                if (!db) return;
+                const tx = db.transaction(EXCEL_HANDLE_STORE, 'readwrite');
+                tx.objectStore(EXCEL_HANDLE_STORE).put(handle, EXCEL_HANDLE_KEY);
+            } catch {}
+        }
+
+        async function restoreExcelHandle() {
+            try {
+                const db = await openHandleDb();
+                if (!db) return;
+                const tx = db.transaction(EXCEL_HANDLE_STORE, 'readonly');
+                const req = tx.objectStore(EXCEL_HANDLE_STORE).get(EXCEL_HANDLE_KEY);
+                req.onsuccess = async () => {
+                    if (req.result) {
+                        linkedExcelHandle = req.result;
+                        await updateExcelLinkStatusUI();
+                    }
+                };
+            } catch {}
+        }
+
+        async function updateExcelLinkStatusUI() {
+            const statusEl = document.getElementById('excelLinkStatus');
+            const grantBtn = document.getElementById('btnGrantExcelPermission');
+            if (!statusEl || !grantBtn) return;
+
+            if (!linkedExcelHandle) {
+                statusEl.textContent = 'Chưa liên kết file trên máy';
+                statusEl.className = 'w-full sm:w-auto sm:ml-auto text-[11px] text-slate-400';
+                grantBtn.classList.add('hidden');
+                return;
+            }
+            try {
+                const perm = await linkedExcelHandle.queryPermission({ mode: 'readwrite' });
+                if (perm === 'granted') {
+                    statusEl.textContent = `✅ Đã nối file: ${linkedExcelHandle.name}`;
+                    statusEl.className = 'w-full sm:w-auto sm:ml-auto text-[11px] text-emerald-300 font-semibold';
+                    grantBtn.classList.add('hidden');
+                } else {
+                    statusEl.textContent = `⚠️ File ${linkedExcelHandle.name} cần cấp lại quyền`;
+                    statusEl.className = 'w-full sm:w-auto sm:ml-auto text-[11px] text-amber-300 font-semibold';
+                    grantBtn.classList.remove('hidden');
+                }
+            } catch {
+                grantBtn.classList.add('hidden');
+            }
+        }
+
+        function buildExcelRows() {
+            return participantsList.map((p, i) => ({
+                'STT': i + 1,
+                'Họ và Tên': p.fullName || '',
+                'Địa chỉ IP': p.ip || '',
+                'Thời gian tham gia': formatTimeVn(p.joinedAt),
+                'Trạng thái': p.hasDecorated ? 'Đã hoàn thành trang trí' : 'Đã vào cổng',
+                'Vật phẩm trang trí': p.ornamentType || 'Chưa treo',
+                'Cây thông': p.treeNumber || '',
+                'Vị trí chi tiết trên cây': p.positionText || '',
+                'Lời chúc': p.wish || '',
+                'Mã vật phẩm': p.ornamentId || ''
+            }));
+        }
+
+        function createXlsxUint8Array() {
+            if (typeof window.XLSX === 'undefined') return null;
+            const rows = buildExcelRows();
+            const ws = window.XLSX.utils.json_to_sheet(rows.length ? rows : [{
+                'STT': '', 'Họ và Tên': '', 'Địa chỉ IP': '', 'Thời gian tham gia': '',
+                'Trạng thái': '', 'Vật phẩm trang trí': '', 'Cây thông': '',
+                'Vị trí chi tiết trên cây': '', 'Lời chúc': '', 'Mã vật phẩm': ''
+            }]);
+            ws['!cols'] = [
+                { wch: 6 }, { wch: 24 }, { wch: 18 }, { wch: 20 },
+                { wch: 22 }, { wch: 16 }, { wch: 10 }, { wch: 30 }, { wch: 34 }, { wch: 18 }
+            ];
+            const wb = window.XLSX.utils.book_new();
+            window.XLSX.utils.book_append_sheet(wb, ws, 'NguoiThamGia');
+            return window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        }
+
+        async function syncExcelFileIfLinked() {
+            if (!linkedExcelHandle || !isAdmin) return;
+            try {
+                const perm = await linkedExcelHandle.queryPermission({ mode: 'readwrite' });
+                if (perm !== 'granted') return;
+                const dataBuf = createXlsxUint8Array();
+                if (!dataBuf) return;
+                const writable = await linkedExcelHandle.createWritable();
+                await writable.write(new Blob([dataBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                await writable.close();
+            } catch (err) {
+                console.warn('Ghi file Excel lỗi (có thể file đang mở trong Microsoft Excel):', err);
+            }
+        }
+
+        function triggerDownloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+        }
+
+        /* ==========================================================================
+           6. DỰNG RỪNG THÔNG & KÉO THẢ / CHẠM ĐỂ TREO VẬT PHẨM
+           ========================================================================== */
+        function renderForest() {
+            const row = document.getElementById('forestRow');
+            row.innerHTML = '';
+            const count = forestConfig.treeCount;
+
+            for (let i = 0; i < count; i++) {
+                const wrap = document.createElement('div');
+                wrap.className = 'tree-wrapper';
+
+                const stage = document.createElement('div');
+                stage.className = 'tree-stage' + (count >= 4 ? ' trees-many' : '');
+                stage.dataset.treeIdx = String(i);
+                stage.innerHTML = createTreeSvg(i);
+
+                // Tạo 30 điểm gợi ý vị trí thả
+                TREE_SLOTS.forEach((slot, sIdx) => {
+                    const dot = document.createElement('div');
+                    dot.className = 'drop-slot-dot';
+                    dot.style.left = slot.x + '%';
+                    dot.style.top = slot.y + '%';
+                    dot.dataset.treeIdx = String(i);
+                    dot.dataset.slotIdx = String(sIdx);
+                    stage.appendChild(dot);
+                });
+
+                const label = document.createElement('div');
+                label.className = 'mt-1 px-3 py-0.5 rounded-full bg-slate-900/75 border border-white/15 text-[11px] font-bold text-amber-100 shadow';
+                label.textContent = `Cây #${i + 1}`;
+
+                wrap.appendChild(stage);
+                wrap.appendChild(label);
+                row.appendChild(wrap);
+            }
+
+            renderAllOrnaments();
+            updateHeaderStats();
+        }
+
+        function renderAllOrnaments() {
+            document.querySelectorAll('.ornament-item').forEach(el => el.remove());
+
+            ornamentsList.forEach((orn, idx) => {
+                const safeTreeIdx = Math.min(forestConfig.treeCount - 1, Math.max(0, Number(orn.treeIdx) || 0));
+                const stage = document.querySelector(`.tree-stage[data-tree-idx="${safeTreeIdx}"]`);
+                if (!stage) return;
+
+                const el = document.createElement('div');
+                el.className = 'ornament-item';
+                el.dataset.ornamentId = orn.id;
+                el.style.left = (orn.xPct ?? 50) + '%';
+                el.style.top = (orn.yPct ?? 50) + '%';
+                el.style.animationDelay = ((idx % 7) * 0.42) + 's';
+                el.title = `${orn.author} • ${ORNAMENT_META[orn.type]?.label || 'Vật phẩm'}`;
+                el.innerHTML = getOrnamentSvg(orn.type);
+
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    openViewModal(orn.id);
+                });
+
+                stage.appendChild(el);
+            });
+
+            updateHeaderStats();
+            renderManageList();
+        }
+
+        function updateHeaderStats() {
+            const maxSlots = forestConfig.treeCount * SLOTS_PER_TREE;
+            document.getElementById('countDisplay').textContent = `${ornamentsList.length} / ${maxSlots}`;
+            document.getElementById('treeCountBadge').textContent = `${forestConfig.treeCount} cây`;
+            document.getElementById('roomTagBadge').textContent = `#${currentRoomId}`;
+            document.getElementById('manageCount').textContent = String(ornamentsList.length);
+        }
+
+        // Tìm vị trí trống ưu tiên cây giữa trước
+        function findNextSmartSlot() {
+            const count = forestConfig.treeCount;
+            const center = Math.floor((count - 1) / 2);
+            const order = [];
+            for (let offset = 0; offset < count; offset++) {
+                const right = center + offset;
+                const left = center - offset;
+                if (right < count && !order.includes(right)) order.push(right);
+                if (left >= 0 && !order.includes(left)) order.push(left);
+            }
+
+            for (const tIdx of order) {
+                for (let sIdx = 0; sIdx < TREE_SLOTS.length; sIdx++) {
+                    const taken = ornamentsList.some(o => Number(o.treeIdx) === tIdx && Number(o.slotIdx) === sIdx);
+                    if (!taken) {
+                        return { treeIdx: tIdx, slotIdx: sIdx, xPct: TREE_SLOTS[sIdx].x, yPct: TREE_SLOTS[sIdx].y };
+                    }
+                }
+            }
+            return null;
+        }
+
+        // Tìm cây & ô gần điểm thả nhất khi người dùng kéo thả
+        function findDropPositionAtPoint(clientX, clientY) {
+            const stages = Array.from(document.querySelectorAll('.tree-stage'));
+            for (const stage of stages) {
+                const rect = stage.getBoundingClientRect();
+                if (clientX >= rect.left - 18 && clientX <= rect.right + 18 &&
+                    clientY >= rect.top + rect.height * 0.12 && clientY <= rect.bottom - rect.height * 0.14) {
+                    const treeIdx = Number(stage.dataset.treeIdx);
+                    const relX = ((clientX - rect.left) / rect.width) * 100;
+                    const relY = ((clientY - rect.top) / rect.height) * 100;
+
+                    // Tìm ô gần nhất để gắn thông tin vị trí rõ ràng
+                    let bestSlotIdx = 0;
+                    let bestDist = Infinity;
+                    TREE_SLOTS.forEach((slot, idx) => {
+                        const d = Math.hypot(slot.x - relX, slot.y - relY);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestSlotIdx = idx;
+                        }
+                    });
+
+                    // Giới hạn tọa độ bên trong tán cây thông
+                    const clampedY = Math.min(77, Math.max(20, relY));
+                    const maxHalfWidth = 10 + ((clampedY - 18) / 60) * 32;
+                    const clampedX = Math.min(50 + maxHalfWidth, Math.max(50 - maxHalfWidth, relX));
+
+                    return {
+                        treeIdx,
+                        slotIdx: bestSlotIdx,
+                        xPct: Number(clampedX.toFixed(1)),
+                        yPct: Number(clampedY.toFixed(1))
+                    };
+                }
+            }
+            return null;
+        }
+
+        // Gắn biểu tượng cho thanh vật phẩm + hỗ trợ cả kéo thả lẫn nhấn nhanh
+        function initOrnamentDock() {
+            document.querySelectorAll('#ornamentDock [data-icon]').forEach(span => {
+                span.innerHTML = getOrnamentSvg(span.dataset.icon);
+            });
+
+            const dragGhost = document.getElementById('dragGhost');
+            let draggingType = null;
+            let startX = 0;
+            let startY = 0;
+            let hasMoved = false;
+
+            function clearActiveSlots() {
+                document.querySelectorAll('.drop-slot-dot.active-slot').forEach(d => d.classList.remove('active-slot'));
+            }
+
+            function onPointerMove(e) {
+                if (!draggingType) return;
+                const x = e.clientX;
+                const y = e.clientY;
+                if (Math.hypot(x - startX, y - startY) > 6) {
+                    hasMoved = true;
+                    document.body.classList.add('is-dragging-ornament');
+                    dragGhost.style.display = 'block';
+                    dragGhost.style.left = x + 'px';
+                    dragGhost.style.top = y + 'px';
+
+                    clearActiveSlots();
+                    const hit = findDropPositionAtPoint(x, y);
+                    if (hit) {
+                        const dot = document.querySelector(`.drop-slot-dot[data-tree-idx="${hit.treeIdx}"][data-slot-idx="${hit.slotIdx}"]`);
+                        if (dot) dot.classList.add('active-slot');
+                    }
+                }
+            }
+
+            function onPointerUp(e) {
+                if (!draggingType) return;
+                const chosenType = draggingType;
+                const moved = hasMoved;
+                draggingType = null;
+                hasMoved = false;
+                document.body.classList.remove('is-dragging-ornament');
+                dragGhost.style.display = 'none';
+                clearActiveSlots();
+
+                window.removeEventListener('pointermove', onPointerMove);
+                window.removeEventListener('pointerup', onPointerUp);
+                window.removeEventListener('pointercancel', onPointerUp);
+
+                let pos = moved ? findDropPositionAtPoint(e.clientX, e.clientY) : findNextSmartSlot();
+                if (!pos && moved) {
+                    showToast('🎄 Hãy thả vật phẩm trực tiếp vào tán cây thông hoặc chạm nhẹ để treo tự động!');
+                    return;
+                }
+                if (!pos) {
+                    showToast('✨ Rừng thông đã treo kín chỗ rồi! Admin có thể bấm + Thêm cây.');
+                    return;
+                }
+                openWriteModal(chosenType, pos);
+            }
+
+            document.querySelectorAll('.dock-item').forEach(btn => {
+                btn.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    draggingType = btn.dataset.ornamentType;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    hasMoved = false;
+                    dragGhost.innerHTML = getOrnamentSvg(draggingType);
+                    window.addEventListener('pointermove', onPointerMove);
+                    window.addEventListener('pointerup', onPointerUp);
+                    window.addEventListener('pointercancel', onPointerUp);
+                });
+            });
+        }
+
+        /* ==========================================================================
+           7. MÀN HÌNH CÁNH CỔNG TUYẾT & HIỆU ỨNG TUYẾT TAN CHẢY
+           ========================================================================== */
+        function runSnowMeltEffect() {
+            const canvas = document.getElementById('meltCanvas');
+            const ctx = canvas.getContext('2d');
+            canvas.style.display = 'block';
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+
+            const droplets = [];
+            const total = Math.min(180, Math.floor(window.innerWidth / 6));
+            for (let i = 0; i < total; i++) {
+                droplets.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height * 0.65,
+                    r: 2 + Math.random() * 6,
+                    vy: 2.2 + Math.random() * 5.2,
+                    vx: (Math.random() - 0.5) * 1.6,
+                    alpha: 0.75 + Math.random() * 0.25,
+                    sparkle: Math.random() > 0.55
+                });
+            }
+
+            const startTime = performance.now();
+            function step(now) {
+                const elapsed = now - startTime;
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                let alive = false;
+                for (const d of droplets) {
+                    d.y += d.vy;
+                    d.vy += 0.11;
+                    d.x += d.vx;
+                    d.r = Math.max(0.4, d.r * 0.992);
+                    d.alpha -= 0.011;
+                    if (d.alpha > 0.02 && d.y < canvas.height + 20) {
+                        alive = true;
+                        ctx.beginPath();
+                        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+                        ctx.fillStyle = d.sparkle
+                            ? `rgba(253, 224, 71, ${d.alpha})`
+                            : `rgba(224, 242, 254, ${d.alpha})`;
+                        ctx.fill();
+                    }
+                }
+
+                if (alive && elapsed < 1900) {
+                    requestAnimationFrame(step);
+                } else {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    canvas.style.display = 'none';
+                }
+            }
+            requestAnimationFrame(step);
+        }
+
+        function playGateOpenTransition(welcomeMsg) {
+            hasUnlockedGate = true;
+            const gateOverlay = document.getElementById('gateOverlay');
+            const padlock = document.getElementById('gatePadlock');
+            const formCard = document.getElementById('gateFormCard');
+
+            if (padlock) padlock.classList.add('padlock-unlocking');
+            setTimeout(() => {
+                if (formCard) {
+                    formCard.style.transition = 'opacity 0.45s ease, transform 0.45s ease';
+                    formCard.style.opacity = '0';
+                    formCard.style.transform = 'scale(0.92)';
+                }
+                gateOverlay.classList.add('gate-opening');
+                runSnowMeltEffect();
+            }, 340);
+
+            setTimeout(() => {
+                gateOverlay.classList.add('gate-hidden');
+                if (welcomeMsg) showToast(welcomeMsg);
+            }, 1350);
+        }
+
+        document.getElementById('gateLoginForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const fullName = document.getElementById('participantNameInput').value.trim();
+            if (!fullName) {
+                showToast('✍️ Vui lòng nhập Họ và tên để mở cổng nhé!');
+                return;
+            }
+
+            currentParticipant = {
+                id: 'usr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+                fullName: fullName,
+                ip: detectedClientIp,
+                joinedAt: Date.now(),
+                hasDecorated: false,
+                ornamentId: '',
+                ornamentType: '',
+                treeNumber: '',
+                positionText: '',
+                wish: ''
+            };
+
+            if (targetHostServerId && !isHostingServer) {
+                sendToHost({
+                    type: 'JOIN_PARTICIPANT',
+                    participant: currentParticipant
+                });
+            } else {
+                upsertParticipantRecord(currentParticipant);
+            }
+
+            // Tự động bật nhạc Giáng Sinh ngay khi người dùng mở cổng
+            if (CUSTOM_MUSIC_CONFIG.autoPlay && !isPlayingMusic && !userManuallyPaused) {
+                startMusicPlayback(true);
+            }
+            playGateOpenTransition(`❄️ Chào mừng ${fullName} đến với Rừng Thông Giáng Sinh!`);
+        });
+
+        document.getElementById('btnGateAdminQuick').addEventListener('click', () => {
+            document.getElementById('adminLoginModal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('adminPasswordInput').focus(), 80);
+        });
+
+        /* ==========================================================================
+           8. MODAL VIẾT LỜI CHÚC & XEM THIỆP 25/12
+           ========================================================================== */
+        function openWriteModal(type, pos) {
+            pendingPlacement = Object.assign({ type }, pos);
+            const meta = ORNAMENT_META[type] || ORNAMENT_META.bell;
+            document.getElementById('writeModalIcon').innerHTML = getOrnamentSvg(type);
+            document.getElementById('writeModalTitle').textContent = `Treo ${meta.label} lên cây`;
+            document.getElementById('writeModalSlotInfo').textContent = `Cây #${pos.treeIdx + 1} • Ô #${pos.slotIdx + 1} (X:${Math.round(pos.xPct)}%, Y:${Math.round(pos.yPct)}%)`;
+
+            const authorInput = document.getElementById('ornamentAuthorInput');
+            if (currentParticipant?.fullName) {
+                authorInput.value = currentParticipant.fullName;
+            } else if (isAdmin && !authorInput.value) {
+                authorInput.value = 'Chủ Rừng Thông';
+            }
+
+            const msgInput = document.getElementById('ornamentMessageInput');
+            document.getElementById('msgCharCount').textContent = `${msgInput.value.length} / 260`;
+            document.getElementById('writeModal').classList.remove('hidden');
+            setTimeout(() => msgInput.focus(), 80);
+        }
+
+        function closeWriteModal() {
+            document.getElementById('writeModal').classList.add('hidden');
+            pendingPlacement = null;
+        }
+
+        document.getElementById('closeWriteModal').addEventListener('click', closeWriteModal);
+        document.getElementById('cancelWriteModal').addEventListener('click', closeWriteModal);
+        document.getElementById('ornamentMessageInput').addEventListener('input', (e) => {
+            document.getElementById('msgCharCount').textContent = `${e.target.value.length} / 260`;
+            saveAllLocalState();
+        });
+
+        document.getElementById('writeOrnamentForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (!pendingPlacement) return;
+            const author = document.getElementById('ornamentAuthorInput').value.trim();
+            const message = document.getElementById('ornamentMessageInput').value.trim();
+            if (!author || !message) return;
+
+            if (!currentParticipant) {
+                currentParticipant = {
+                    id: 'usr_' + Date.now().toString(36),
+                    fullName: author,
+                    ip: detectedClientIp,
+                    joinedAt: Date.now()
+                };
+            }
+
+            const newOrnament = {
+                id: 'orn_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+                type: pendingPlacement.type,
+                author: author,
+                message: message,
+                treeIdx: pendingPlacement.treeIdx,
+                slotIdx: pendingPlacement.slotIdx,
+                xPct: pendingPlacement.xPct,
+                yPct: pendingPlacement.yPct,
+                createdAt: Date.now(),
+                participantId: currentParticipant.id,
+                ip: detectedClientIp
+            };
+
+            ornamentsList.push(newOrnament);
+            linkOrnamentToParticipant(newOrnament);
+            renderAllOrnaments();
+            renderParticipantsTable();
+            saveAllLocalState();
+            syncExcelFileIfLinked();
+
+            // Gửi tới Máy chủ xuyên mạng hoặc phát rộng cho mọi người
+            if (targetHostServerId && !isHostingServer) {
+                sendToHost({
+                    type: 'ADD_ORNAMENT',
+                    ornament: newOrnament,
+                    participant: Object.assign({}, currentParticipant, { fullName: author, ip: detectedClientIp })
+                });
+            } else {
+                broadcastStateFromHost();
+            }
+
+            document.getElementById('ornamentMessageInput').value = '';
+            closeWriteModal();
+            showToast(`✨ Đã treo ${ORNAMENT_META[newOrnament.type]?.label || 'món quà'} lên Cây #${newOrnament.treeIdx + 1}!`);
+        });
+
+        function pickRandomChristmasWish(seedStr) {
+            if (seedStr) {
+                let hash = 0;
+                for (let i = 0; i < seedStr.length; i++) hash = ((hash << 5) - hash) + seedStr.charCodeAt(i);
+                return RANDOM_CHRISTMAS_WISHES[Math.abs(hash) % RANDOM_CHRISTMAS_WISHES.length];
+            }
+            return RANDOM_CHRISTMAS_WISHES[Math.floor(Math.random() * RANDOM_CHRISTMAS_WISHES.length)];
+        }
+
+        function renderViewModalContent(orn) {
+            const meta = ORNAMENT_META[orn.type] || ORNAMENT_META.bell;
+            document.getElementById('viewModalIcon').innerHTML = getOrnamentSvg(orn.type);
+            document.getElementById('viewModalAuthor').textContent = orn.author;
+            document.getElementById('viewModalMeta').textContent = `${meta.emoji} ${meta.label} • Cây #${(orn.treeIdx ?? 0) + 1} • Ô #${(orn.slotIdx ?? 0) + 1}`;
+
+            const unlocked = isChristmasUnlocked() || (isAdmin && adminTempPreview);
+            const sealedBox = document.getElementById('viewSealedBox');
+            const openedBox = document.getElementById('viewOpenedBox');
+            const adminActions = document.getElementById('viewAdminActions');
+            const previewToggleBtn = document.getElementById('btnAdminPreviewToggle');
+            const quickEditBtn = document.getElementById('btnQuickEditHostWish');
+
+            if (unlocked) {
+                sealedBox.classList.add('hidden');
+                openedBox.classList.remove('hidden');
+                document.getElementById('viewModalMessage').textContent = orn.message || '';
+                document.getElementById('autoWishText').textContent = pickRandomChristmasWish(orn.id);
+
+                const hostWish = (forestConfig.hostChristmasWish || '').trim();
+                document.getElementById('hostSlotWishText').textContent = hostWish ||
+                    '(Chủ Rừng Thông chưa ghi lời chúc riêng — Admin có thể vào Quản lý → Cài đặt để điền vào slot này!)';
+            } else {
+                openedBox.classList.add('hidden');
+                sealedBox.classList.remove('hidden');
+                document.getElementById('countdownBox').textContent = getNextChristmasCountdown();
+            }
+
+            if (isAdmin) {
+                adminActions.classList.remove('hidden');
+                quickEditBtn.classList.remove('hidden');
+                previewToggleBtn.classList.toggle('hidden', isChristmasUnlocked());
+                previewToggleBtn.textContent = adminTempPreview ? '🔒 Ẩn xem trước' : '👁️ Xem trước nội dung';
+            } else {
+                adminActions.classList.add('hidden');
+                quickEditBtn.classList.add('hidden');
+            }
+        }
+
+        function openViewModal(ornamentId) {
+            const orn = ornamentsList.find(o => o.id === ornamentId);
+            if (!orn) return;
+            activeViewingOrnamentId = ornamentId;
+            adminTempPreview = false;
+            renderViewModalContent(orn);
+            document.getElementById('viewModal').classList.remove('hidden');
+        }
+
+        document.getElementById('closeViewModal').addEventListener('click', () => {
+            document.getElementById('viewModal').classList.add('hidden');
+            activeViewingOrnamentId = null;
+        });
+
+        document.getElementById('btnShuffleAutoWish').addEventListener('click', () => {
+            document.getElementById('autoWishText').textContent = pickRandomChristmasWish();
+        });
+
+        document.getElementById('btnAdminPreviewToggle').addEventListener('click', () => {
+            if (!isAdmin || !activeViewingOrnamentId) return;
+            adminTempPreview = !adminTempPreview;
+            const orn = ornamentsList.find(o => o.id === activeViewingOrnamentId);
+            if (orn) renderViewModalContent(orn);
+        });
+
+        document.getElementById('btnQuickEditHostWish').addEventListener('click', () => {
+            if (!isAdmin) return;
+            document.getElementById('viewModal').classList.add('hidden');
+            openManageModal('settings');
+            setTimeout(() => document.getElementById('hostWishInput').focus(), 120);
+        });
+
+        document.getElementById('btnAdminDeleteViewed').addEventListener('click', () => {
+            if (!isAdmin || !activeViewingOrnamentId) return;
+            deleteOrnamentById(activeViewingOrnamentId);
+            document.getElementById('viewModal').classList.add('hidden');
+            activeViewingOrnamentId = null;
+        });
+
+        function deleteOrnamentById(id) {
+            ornamentsList = ornamentsList.filter(o => o.id !== id);
+            participantsList.forEach(p => {
+                if (p.ornamentId === id) {
+                    p.hasDecorated = false;
+                    p.ornamentId = '';
+                    p.ornamentType = '';
+                    p.treeNumber = '';
+                    p.positionText = '';
+                    p.wish = '';
+                }
+            });
+            resetDecoratedRecordsIfEmpty();
+            renderAllOrnaments();
+            renderParticipantsTable();
+            saveAllLocalState();
+            syncExcelFileIfLinked();
+            broadcastStateFromHost();
+            showToast('🗑️ Đã gỡ vật phẩm khỏi cây thông.');
+        }
+
+        /* ==========================================================================
+           9. ĐIỀU KHIỂN ADMIN, DATA IP & MỜI BẠN BÈ (.GITHUB.IO)
+           ========================================================================== */
+        function updateAdminUI() {
+            const panel = document.getElementById('adminPanel');
+            const label = document.getElementById('adminBtnLabel');
+            const unlockBtn = document.getElementById('btnToggleUnlock');
+
+            if (isAdmin) {
+                panel.classList.remove('hidden');
+                label.textContent = 'Chủ Rừng';
+            } else {
+                panel.classList.add('hidden');
+                label.textContent = 'Admin';
+            }
+
+            if (unlockBtn) {
+                if (forestConfig.earlyUnlock) {
+                    unlockBtn.textContent = '🔓 Đang mở thiệp';
+                    unlockBtn.className = 'px-2 py-1 rounded-lg bg-emerald-500/30 hover:bg-emerald-500/45 border border-emerald-300/40 text-[10.5px] font-semibold text-emerald-200 transition truncate';
+                } else {
+                    unlockBtn.textContent = '🔒 Niêm phong';
+                    unlockBtn.className = 'px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-300/30 text-[10.5px] font-semibold text-amber-200 transition truncate';
+                }
+            }
+            updateServerStatusUI();
+        }
+
+        function saveForestConfig(patch) {
+            Object.assign(forestConfig, patch);
+            saveAllLocalState();
+            updateAdminUI();
+            broadcastStateFromHost();
+        }
+
+        document.getElementById('btnOpenAdmin').addEventListener('click', () => {
+            if (isAdmin) {
+                document.getElementById('adminPanel').classList.toggle('hidden');
+                return;
+            }
+            document.getElementById('adminLoginModal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('adminPasswordInput').focus(), 80);
+        });
+
+        document.getElementById('closeAdminLogin').addEventListener('click', () => {
+            document.getElementById('adminLoginModal').classList.add('hidden');
+        });
+
+        document.getElementById('adminLoginForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const val = document.getElementById('adminPasswordInput').value;
+            if (val === forestConfig.adminPassword) {
+                isAdmin = true;
+                document.getElementById('adminPasswordInput').value = '';
+                document.getElementById('adminLoginModal').classList.add('hidden');
+                if (!hasUnlockedGate) {
+                    playGateOpenTransition('👑 Đã đăng nhập chế độ Chủ Rừng Thông!');
+                } else {
+                    showToast('👑 Đã mở bảng điều khiển Chủ Rừng Thông!');
+                }
+                updateAdminUI();
+                updateExcelLinkStatusUI();
+            } else {
+                showToast('❌ Sai mật khẩu Admin!');
+            }
+        });
+
+        document.getElementById('btnAdminLogout').addEventListener('click', () => {
+            if (isHostingServer) stopHostServer(true);
+            isAdmin = false;
+            updateAdminUI();
+            showToast('👋 Đã thoát chế độ Admin.');
+        });
+
+        document.getElementById('btnAddTree').addEventListener('click', () => {
+            if (!isAdmin) return;
+            if (forestConfig.treeCount >= 6) {
+                showToast('🌲 Tối đa 6 cây thông trong rừng!');
+                return;
+            }
+            saveForestConfig({ treeCount: forestConfig.treeCount + 1 });
+            renderForest();
+            showToast(`🌲 Đã thêm cây thông (hiện có ${forestConfig.treeCount} cây).`);
+        });
+
+        document.getElementById('btnRemoveTree').addEventListener('click', () => {
+            if (!isAdmin) return;
+            if (forestConfig.treeCount <= 1) {
+                showToast('🌲 Rừng thông cần ít nhất 1 cây!');
+                return;
+            }
+            const nextCount = forestConfig.treeCount - 1;
+            ornamentsList.forEach(o => {
+                if (Number(o.treeIdx) >= nextCount) o.treeIdx = nextCount - 1;
+            });
+            saveForestConfig({ treeCount: nextCount });
+            renderForest();
+            showToast(`🌲 Đã bớt còn ${forestConfig.treeCount} cây thông.`);
+        });
+
+        document.getElementById('btnToggleUnlock').addEventListener('click', () => {
+            if (!isAdmin) return;
+            saveForestConfig({ earlyUnlock: !forestConfig.earlyUnlock });
+            showToast(forestConfig.earlyUnlock ? '🔓 Đã mở khóa tất cả thiệp Giáng Sinh!' : '🔒 Đã niêm phong lại đến ngày 25/12.');
+        });
+
+        document.getElementById('btnToggleServer').addEventListener('click', () => {
+            if (!isAdmin) return;
+            if (isHostingServer) {
+                stopHostServer();
+            } else {
+                startHostServer(hostServerId);
+            }
+        });
+
+        document.getElementById('btnStartStopServerModal').addEventListener('click', () => {
+            if (!isAdmin) return;
+            const customId = document.getElementById('serverIdInput').value.trim();
+            if (isHostingServer) {
+                stopHostServer();
+            } else {
+                startHostServer(customId || hostServerId);
+            }
+        });
+
+        document.getElementById('btnRetryServerMini').addEventListener('click', () => {
+            if (targetHostServerId && !isHostingServer) {
+                showToast('🔄 Đang thử kết nối lại máy chủ xuyên mạng...');
+                connectToHostServer(targetHostServerId);
+            }
+        });
+
+        // --- MODAL QUẢN LÝ (VẬT PHẨM + CÀI ĐẶT) ---
+        function openManageModal(tabName = 'ornaments') {
+            if (!isAdmin) return;
+            document.getElementById('manageModal').classList.remove('hidden');
+            switchManageTab(tabName);
+            renderManageList();
+        }
+
+        function switchManageTab(tabName) {
+            document.querySelectorAll('.manage-tab-btn').forEach(btn => {
+                const active = btn.dataset.manageTab === tabName;
+                btn.className = active
+                    ? 'manage-tab-btn flex-1 py-1.5 rounded-lg text-xs font-bold bg-amber-500/25 text-amber-200'
+                    : 'manage-tab-btn flex-1 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white';
+            });
+            document.getElementById('manageTabOrnaments').classList.toggle('hidden', tabName !== 'ornaments');
+            document.getElementById('manageTabSettings').classList.toggle('hidden', tabName !== 'settings');
+
+            if (tabName === 'settings') {
+                document.getElementById('hostWishInput').value = forestConfig.hostChristmasWish || '';
+                document.getElementById('serverIdInput').value = hostServerId;
+                document.getElementById('customMusicUrlInput').value = forestConfig.customMusicUrl || CUSTOM_MUSIC_CONFIG.url || '';
+                document.getElementById('customMusicNameInput').value = forestConfig.customMusicName || CUSTOM_MUSIC_CONFIG.title || '';
+                updateServerStatusUI();
+            }
+        }
+
+        function renderManageList() {
+            const listEl = document.getElementById('manageOrnamentsList');
+            if (!listEl) return;
+            if (!ornamentsList.length) {
+                listEl.innerHTML = '<div class="text-center py-8 text-xs text-slate-400">Chưa có vật phẩm nào trên rừng thông.</div>';
+                return;
+            }
+            listEl.innerHTML = ornamentsList.map(o => {
+                const meta = ORNAMENT_META[o.type] || ORNAMENT_META.bell;
+                return `
+                <div class="p-2.5 rounded-xl bg-slate-900/80 border border-white/10 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="text-xs font-bold text-amber-200 truncate">${meta.emoji} ${escapeHtml(o.author)}</div>
+                        <div class="text-[10.5px] text-slate-300 truncate">${escapeHtml(o.message)}</div>
+                        <div class="text-[10px] text-slate-400">Cây #${(o.treeIdx ?? 0) + 1} • Ô #${(o.slotIdx ?? 0) + 1}</div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" data-focus-orn="${o.id}" class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-[10.5px] font-semibold text-sky-200">👁️</button>
+                        <button type="button" data-del-orn="${o.id}" class="px-2 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-[10.5px] font-semibold text-red-200">🗑️</button>
+                    </div>
+                </div>`;
+            }).join('');
+
+            listEl.querySelectorAll('[data-focus-orn]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.getElementById('manageModal').classList.add('hidden');
+                    focusOrnamentOnTree(btn.dataset.focusOrn);
+                });
+            });
+            listEl.querySelectorAll('[data-del-orn]').forEach(btn => {
+                btn.addEventListener('click', () => deleteOrnamentById(btn.dataset.delOrn));
+            });
+        }
+
+        function focusOrnamentOnTree(ornamentId) {
+            const el = document.querySelector(`.ornament-item[data-ornament-id="${ornamentId}"]`);
+            if (!el) {
+                showToast('Không tìm thấy vật phẩm trên cây.');
+                return;
+            }
+            el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'center' });
+            el.classList.remove('highlighted-ornament');
+            void el.offsetWidth;
+            el.classList.add('highlighted-ornament');
+            setTimeout(() => el.classList.remove('highlighted-ornament'), 3500);
+        }
+
+        document.getElementById('btnOpenManageModal').addEventListener('click', () => openManageModal('ornaments'));
+        document.getElementById('closeManageModal').addEventListener('click', () => {
+            document.getElementById('manageModal').classList.add('hidden');
+        });
+        document.querySelectorAll('.manage-tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => switchManageTab(btn.dataset.manageTab));
+        });
+
+        document.getElementById('hostWishForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (!isAdmin) return;
+            const text = document.getElementById('hostWishInput').value.trim();
+            saveForestConfig({ hostChristmasWish: text });
+            showToast('💌 Đã cập nhật lời chúc Giáng Sinh của riêng bạn!');
+        });
+
+        document.getElementById('customMusicForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (!isAdmin) return;
+            const urlVal = (document.getElementById('customMusicUrlInput')?.value || '').trim();
+            const nameVal = (document.getElementById('customMusicNameInput')?.value || '').trim();
+            saveForestConfig({
+                customMusicUrl: urlVal,
+                customMusicName: nameVal
+            });
+            userManuallyPaused = false;
+            syncCustomMusicSource(true);
+            showToast(urlVal ? '🎵 Đã cập nhật và phát link nhạc của bạn!' : '🎵 Đã chuyển về nhạc Giáng Sinh mặc định!');
+        });
+
+        document.getElementById('btnClearCustomMusic').addEventListener('click', () => {
+            if (!isAdmin) return;
+            document.getElementById('customMusicUrlInput').value = '';
+            document.getElementById('customMusicNameInput').value = '';
+            saveForestConfig({ customMusicUrl: '', customMusicName: '' });
+            syncCustomMusicSource(isPlayingMusic);
+            showToast('🎵 Đã khôi phục nhạc Giáng Sinh mặc định.');
+        });
+
+        document.getElementById('changePassForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (!isAdmin) return;
+            const newPass = document.getElementById('newAdminPassInput').value.trim();
+            if (newPass.length < 4) {
+                showToast('🔑 Mật khẩu cần tối thiểu 4 ký tự.');
+                return;
+            }
+            saveForestConfig({ adminPassword: newPass });
+            document.getElementById('newAdminPassInput').value = '';
+            showToast('🔑 Đã đổi mật khẩu Admin thành công!');
+        });
+
+        // --- MODAL DATA IP & FILE EXCEL ---
+        function renderParticipantsTable() {
+            const tbody = document.getElementById('participantsTableBody');
+            if (!tbody) return;
+            if (!participantsList.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-400">Chưa có người tham gia nào.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = participantsList.map((p, idx) => `
+                <tr class="hover:bg-white/5 transition">
+                    <td class="py-2.5 px-3 text-slate-400 font-mono">${idx + 1}</td>
+                    <td class="py-2.5 px-3 font-semibold text-white">${escapeHtml(p.fullName)}</td>
+                    <td class="py-2.5 px-3 font-mono text-sky-300">${escapeHtml(p.ip || 'Không rõ')}</td>
+                    <td class="py-2.5 px-3 text-slate-300 whitespace-nowrap">${escapeHtml(formatTimeVn(p.joinedAt))}</td>
+                    <td class="py-2.5 px-3">
+                        ${p.hasDecorated
+                            ? `<div class="text-emerald-300 font-semibold">${escapeHtml(p.ornamentType)}</div>
+                               <div class="text-[10.5px] text-amber-200">${escapeHtml(p.positionText)}</div>`
+                            : `<span class="text-slate-400 italic">Đã mở cổng (chưa treo)</span>`}
+                    </td>
+                    <td class="py-2.5 px-3 text-right">
+                        ${p.ornamentId
+                            ? `<button type="button" data-locate-orn="${p.ornamentId}" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 font-semibold text-[11px]">👁️ Xem vị trí</button>`
+                            : `<span class="text-slate-500">—</span>`}
+                    </td>
+                </tr>
+            `).join('');
+
+            tbody.querySelectorAll('[data-locate-orn]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.getElementById('dataModal').classList.add('hidden');
+                    focusOrnamentOnTree(btn.dataset.locateOrn);
+                });
+            });
+        }
+
+        document.getElementById('btnOpenDataModal').addEventListener('click', () => {
+            if (!isAdmin) return;
+            renderParticipantsTable();
+            updateExcelLinkStatusUI();
+            document.getElementById('dataModal').classList.remove('hidden');
+        });
+        document.getElementById('closeDataModal').addEventListener('click', () => {
+            document.getElementById('dataModal').classList.add('hidden');
+        });
+
+        document.getElementById('btnLinkExcelFile').addEventListener('click', async () => {
+            if (!isAdmin) return;
+            if (!window.showOpenFilePicker) {
+                showToast('⚠️ Trình duyệt này không hỗ trợ liên kết file trực tiếp. Hãy dùng Chrome/Edge trên máy tính hoặc bấm Tải .XLSX.');
+                return;
+            }
+            try {
+                const [handle] = await window.showOpenFilePicker({
+                    types: [{
+                        description: 'Tệp Excel (.xlsx)',
+                        accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] }
+                    }],
+                    multiple: false
+                });
+                linkedExcelHandle = handle;
+                await storeExcelHandle(handle);
+                await updateExcelLinkStatusUI();
+                await syncExcelFileIfLinked();
+                showToast(`✅ Đã liên kết tệp ${handle.name}!`);
+            } catch {}
+        });
+
+        document.getElementById('btnGrantExcelPermission').addEventListener('click', async () => {
+            if (!linkedExcelHandle) return;
+            try {
+                const perm = await linkedExcelHandle.requestPermission({ mode: 'readwrite' });
+                await updateExcelLinkStatusUI();
+                if (perm === 'granted') {
+                    await syncExcelFileIfLinked();
+                    showToast('✅ Đã cấp quyền ghi tệp Excel thành công!');
+                }
+            } catch {}
+        });
+
+        document.getElementById('btnExportXlsx').addEventListener('click', () => {
+            const buf = createXlsxUint8Array();
+            if (!buf) {
+                showToast('⚠️ Thư viện Excel đang tải, thử lại sau giây lát.');
+                return;
+            }
+            triggerDownloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'data người tham gia.xlsx');
+            showToast('📗 Đã tải tệp data người tham gia.xlsx!');
+        });
+
+        document.getElementById('btnExportCsv').addEventListener('click', () => {
+            const rows = buildExcelRows();
+            const headers = ['STT', 'Họ và Tên', 'Địa chỉ IP', 'Thời gian tham gia', 'Trạng thái', 'Vật phẩm trang trí', 'Cây thông', 'Vị trí chi tiết trên cây', 'Lời chúc', 'Mã vật phẩm'];
+            const csvLines = [headers.join(',')].concat(rows.map(r =>
+                headers.map(h => `"${String(r[h] || '').replace(/"/g, '""')}"`).join(',')
+            ));
+            triggerDownloadBlob(new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' }), 'data-nguoi-tham-gia.csv');
+            showToast('📥 Đã tải tệp .CSV!');
+        });
+
+        document.getElementById('btnExportJson').addEventListener('click', () => {
+            const payload = {
+                roomId: currentRoomId,
+                exportedAt: new Date().toISOString(),
+                participants: participantsList,
+                ornaments: ornamentsList
+            };
+            triggerDownloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'data-nguoi-tham-gia.json');
+            showToast('💾 Đã tải tệp .JSON!');
+        });
+
+        // --- MODAL MỜI BẠN BÈ & TẠO LINK .GITHUB.IO ---
+        function updateShareLinkPreview() {
+            const ghUser = (document.getElementById('ghUserInput').value || '').trim().replace(/[^a-zA-Z0-9-]/g, '');
+            const ghRepo = (document.getElementById('ghRepoInput').value || 'rung-thong-giang-sinh').trim().replace(/[^a-zA-Z0-9._-]/g, '');
+            const roomVal = (document.getElementById('inviteRoomInput').value || currentRoomId).trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'giang-sinh-2026';
+            const hostVal = (document.getElementById('inviteHostInput').value || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+
+            localStorage.setItem('rtgs_gh_user', ghUser);
+            localStorage.setItem('rtgs_gh_repo', ghRepo);
+
+            let baseUrl = '';
+            if (ghUser) {
+                baseUrl = `https://${ghUser}.github.io/${ghRepo}/`;
+            } else if (window.location.protocol.startsWith('http') && !window.location.hostname.includes('localhost') && !window.location.hostname.includes('127.0.0.1')) {
+                baseUrl = window.location.origin + window.location.pathname;
+            } else {
+                baseUrl = `https://ten-github-cua-ban.github.io/${ghRepo}/`;
+            }
+
+            const params = new URLSearchParams();
+            params.set('room', roomVal);
+            if (hostVal) params.set('host', hostVal);
+            document.getElementById('shareLinkOutput').value = `${baseUrl}?${params.toString()}`;
+        }
+
+        document.getElementById('btnOpenInvite').addEventListener('click', () => {
+            document.getElementById('ghUserInput').value = localStorage.getItem('rtgs_gh_user') || '';
+            document.getElementById('ghRepoInput').value = localStorage.getItem('rtgs_gh_repo') || 'rung-thong-giang-sinh';
+            document.getElementById('inviteRoomInput').value = currentRoomId;
+            document.getElementById('inviteHostInput').value = isHostingServer ? hostServerId : (targetHostServerId || hostServerId);
+            updateShareLinkPreview();
+            document.getElementById('inviteModal').classList.remove('hidden');
+        });
+
+        document.getElementById('closeInviteModal').addEventListener('click', () => {
+            document.getElementById('inviteModal').classList.add('hidden');
+        });
+
+        ['ghUserInput', 'ghRepoInput', 'inviteRoomInput', 'inviteHostInput'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateShareLinkPreview);
+        });
+
+        document.getElementById('btnCopyShareLink').addEventListener('click', () => {
+            const input = document.getElementById('shareLinkOutput');
+            input.select();
+            input.setSelectionRange(0, 99999);
+            try {
+                document.execCommand('copy');
+                showToast('📋 Đã sao chép link mời bạn bè xuyên mạng!');
+            } catch {
+                showToast('Hãy nhấn giữ vào ô link để sao chép nhé!');
+            }
+        });
+
+        /* ==========================================================================
+           10. HIỆU ỨNG TUYẾT RƠI NỀN BẦU TRỜI ĐÊM (RESPONSIVE CANVAS)
+           ========================================================================== */
+        function initSnowCanvas() {
+            const canvas = document.getElementById('snowCanvas');
+            const ctx = canvas.getContext('2d');
+            let flakes = [];
+
+            function resize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                const count = Math.min(130, Math.max(45, Math.floor(canvas.width / 12)));
+                flakes = Array.from({ length: count }, () => ({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    r: 1 + Math.random() * 2.8,
+                    vy: 0.45 + Math.random() * 1.15,
+                    vx: (Math.random() - 0.5) * 0.5,
+                    o: 0.35 + Math.random() * 0.65
+                }));
+            }
+
+            window.addEventListener('resize', resize);
+            resize();
+
+            function loop() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                for (const f of flakes) {
+                    f.y += f.vy;
+                    f.x += f.vx + Math.sin(f.y * 0.015) * 0.25;
+                    if (f.y > canvas.height + 5) {
+                        f.y = -5;
+                        f.x = Math.random() * canvas.width;
+                    }
+                    if (f.x > canvas.width + 5) f.x = -5;
+                    if (f.x < -5) f.x = canvas.width + 5;
+
+                    ctx.beginPath();
+                    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255, 255, 255, ${f.o})`;
+                    ctx.fill();
+                }
+                requestAnimationFrame(loop);
+            }
+            loop();
+        }
+
+        /* ==========================================================================
+           11. PHẦN ÂM THANH: TỰ ĐỘNG PHÁT NHẠC QUA LINK CỦA BẠN (MP3 / GITHUB / YOUTUBE)
+           ========================================================================== */
+        // 👉 DÁN LINK NHẠC CỦA BẠN TẠI ĐÂY (hỗ trợ .mp3, .m4a, .wav, .ogg, link GitHub/Dropbox hoặc link YouTube):
+        const CUSTOM_MUSIC_CONFIG = {
+            url: '', // Ví dụ: 'https://ten-cua-ban.github.io/rung-thong-giang-sinh/nhac-noel.mp3' hoặc './nhac-noel.mp3'
+            title: '🎵 Nhạc Giáng Sinh của tôi',
+            autoPlay: true, // true = tự động phát nhạc khi mở web hoặc ngay lần chạm đầu tiên
+            loop: true      // true = tự động phát lặp lại
+        };
+
+        // Kho nhạc hộp nhạc dự phòng (dùng khi chưa dán link hoặc muốn chuyển bài)
+        const TRACKS = [
+            {
+                name: '🎵 Silent Night',
+                tempo: 92,
+                notes: [
+                    ['G4', 1.5], ['A4', 0.5], ['G4', 1], ['E4', 3],
+                    ['G4', 1.5], ['A4', 0.5], ['G4', 1], ['E4', 3],
+                    ['D5', 2], ['D5', 1], ['B4', 3],
+                    ['C5', 2], ['C5', 1], ['G4', 3],
+                    ['A4', 2], ['A4', 1], ['C5', 1.5], ['B4', 0.5], ['A4', 1],
+                    ['G4', 1.5], ['A4', 0.5], ['G4', 1], ['E4', 3]
+                ]
+            },
+            {
+                name: '🎵 Jingle Bells',
+                tempo: 132,
+                notes: [
+                    ['E4', 1], ['E4', 1], ['E4', 2],
+                    ['E4', 1], ['E4', 1], ['E4', 2],
+                    ['E4', 1], ['G4', 1], ['C4', 1.5], ['D4', 0.5], ['E4', 4],
+                    ['F4', 1], ['F4', 1], ['F4', 1.5], ['F4', 0.5],
+                    ['F4', 1], ['E4', 1], ['E4', 1], ['E4', 1],
+                    ['E4', 1], ['D4', 1], ['D4', 1], ['E4', 1], ['D4', 2], ['G4', 2]
+                ]
+            },
+            {
+                name: '🎵 We Wish You a Merry Christmas',
+                tempo: 126,
+                notes: [
+                    ['D4', 1], ['G4', 1], ['G4', 0.5], ['A4', 0.5], ['G4', 0.5], ['F#4', 0.5],
+                    ['E4', 1], ['E4', 1], ['E4', 1],
+                    ['A4', 1], ['A4', 0.5], ['B4', 0.5], ['A4', 0.5], ['G4', 0.5],
+                    ['F#4', 1], ['D4', 1], ['D4', 1],
+                    ['B4', 1], ['B4', 0.5], ['C5', 0.5], ['B4', 0.5], ['A4', 0.5],
+                    ['G4', 1], ['E4', 1], ['D4', 0.5], ['D4', 0.5],
+                    ['E4', 1], ['A4', 1], ['F#4', 1], ['G4', 2]
+                ]
+            }
+        ];
+
+        const NOTE_FREQS = {
+            'C4': 261.63, 'D4': 293.66, 'E4': 329.63, 'F4': 349.23, 'F#4': 369.99,
+            'G4': 392.00, 'A4': 440.00, 'B4': 493.88,
+            'C5': 523.25, 'D5': 587.33, 'E5': 659.25, 'F5': 698.46, 'G5': 783.99
+        };
+
+        let audioCtx = null;
+        let masterGain = null;
+        let customAudioEl = null;
+        let ytPlayerIframe = null;
+        let activeLoadedCustomUrl = '';
+        let activeCustomMode = 'none'; // 'audio' | 'youtube' | 'none'
+        let isUsingCustomTrack = false;
+        let isPlayingMusic = false;
+        let userManuallyPaused = false;
+        let isMuted = false;
+        let volumeLevel = 0.55;
+        let currentTrackIdx = 0;
+        let noteStepIdx = 0;
+        let musicTimer = null;
+
+        function getActiveCustomMusicUrl() {
+            const fromConfig = (forestConfig.customMusicUrl || '').trim();
+            if (fromConfig) return fromConfig;
+            return (CUSTOM_MUSIC_CONFIG.url || '').trim();
+        }
+
+        function getActiveCustomMusicTitle() {
+            const fromConfig = (forestConfig.customMusicName || '').trim();
+            if (fromConfig) return fromConfig.startsWith('🎵') ? fromConfig : `🎵 ${fromConfig}`;
+            const rawUrl = getActiveCustomMusicUrl();
+            if (CUSTOM_MUSIC_CONFIG.title && CUSTOM_MUSIC_CONFIG.title.trim()) {
+                return CUSTOM_MUSIC_CONFIG.title.trim();
+            }
+            try {
+                const fileName = decodeURIComponent(rawUrl.split('?')[0].split('/').pop() || '');
+                if (fileName && fileName.length <= 36) return `🎵 ${fileName}`;
+            } catch {}
+            return '🎵 Nhạc Giáng Sinh của bạn';
+        }
+
+        function extractYouTubeVideoId(url) {
+            try {
+                const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+                return m ? m[1] : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function normalizeDirectAudioUrl(url) {
+            let out = url.trim();
+            // Chuyển link Dropbox share sang link tải trực tiếp
+            if (out.includes('dropbox.com') && out.includes('dl=0')) {
+                out = out.replace('dl=0', 'raw=1');
+            }
+            return out;
+        }
+
+        function updateMusicUI() {
+            document.getElementById('playIcon').textContent = isPlayingMusic ? '⏸' : '▶';
+            document.getElementById('playLabel').textContent = isPlayingMusic ? 'Tạm dừng' : 'Phát nhạc';
+            document.getElementById('btnMuteMusic').textContent = isMuted ? '🔇' : '🔊';
+            const customUrl = getActiveCustomMusicUrl();
+            if (customUrl && isUsingCustomTrack) {
+                document.getElementById('trackNameDisplay').textContent = getActiveCustomMusicTitle();
+            } else {
+                document.getElementById('trackNameDisplay').textContent = TRACKS[currentTrackIdx].name;
+            }
+        }
+
+        function stopWebAudioBox() {
+            if (musicTimer) {
+                clearTimeout(musicTimer);
+                musicTimer = null;
+            }
+        }
+
+        function stopCustomMedia() {
+            if (customAudioEl) {
+                try { customAudioEl.pause(); } catch {}
+            }
+            if (ytPlayerIframe) {
+                ytPlayerIframe.remove();
+                ytPlayerIframe = null;
+            }
+        }
+
+        function playWebAudioNote() {
+            if (!isPlayingMusic || isUsingCustomTrack) return;
+            if (!audioCtx) {
+                const Ctx = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new Ctx();
+                masterGain = audioCtx.createGain();
+                masterGain.connect(audioCtx.destination);
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
+            masterGain.gain.setTargetAtTime(isMuted ? 0 : volumeLevel * 0.28, audioCtx.currentTime, 0.04);
+
+            const track = TRACKS[currentTrackIdx];
+            const [note, beats] = track.notes[noteStepIdx % track.notes.length];
+            const freq = NOTE_FREQS[note];
+            const secPerBeat = 60 / track.tempo;
+            const dur = beats * secPerBeat;
+
+            if (freq) {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.85, audioCtx.currentTime + 0.03);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur * 0.92);
+                osc.connect(gain);
+                gain.connect(masterGain);
+                osc.start();
+                osc.stop(audioCtx.currentTime + dur);
+            }
+
+            noteStepIdx = (noteStepIdx + 1) % track.notes.length;
+            musicTimer = setTimeout(playWebAudioNote, dur * 1000);
+        }
+
+        function syncCustomMusicSource(autoStart = false) {
+            const rawUrl = getActiveCustomMusicUrl();
+            if (!rawUrl) {
+                activeLoadedCustomUrl = '';
+                activeCustomMode = 'none';
+                isUsingCustomTrack = false;
+                stopCustomMedia();
+                updateMusicUI();
+                if (autoStart || isPlayingMusic) startMusicPlayback(false);
+                return;
+            }
+
+            const ytId = extractYouTubeVideoId(rawUrl);
+            isUsingCustomTrack = true;
+            if (rawUrl !== activeLoadedCustomUrl) {
+                stopCustomMedia();
+                activeLoadedCustomUrl = rawUrl;
+                if (ytId) {
+                    activeCustomMode = 'youtube';
+                } else {
+                    activeCustomMode = 'audio';
+                    customAudioEl = new Audio(normalizeDirectAudioUrl(rawUrl));
+                    customAudioEl.loop = CUSTOM_MUSIC_CONFIG.loop;
+                    customAudioEl.volume = isMuted ? 0 : volumeLevel;
+                    customAudioEl.addEventListener('error', () => {
+                        showToast('⚠️ Không tải được link nhạc, đang chuyển sang hộp nhạc Giáng Sinh mặc định.');
+                        isUsingCustomTrack = false;
+                        if (isPlayingMusic) startMusicPlayback(false);
+                    });
+                }
+            }
+            updateMusicUI();
+            if (autoStart || isPlayingMusic) {
+                startMusicPlayback(false);
+            }
+        }
+
+        function startMusicPlayback(silentFail = false) {
+            stopWebAudioBox();
+            const rawUrl = getActiveCustomMusicUrl();
+            if (rawUrl && activeLoadedCustomUrl !== rawUrl) {
+                syncCustomMusicSource(false);
+            }
+
+            isPlayingMusic = true;
+            if (isUsingCustomTrack && rawUrl) {
+                if (activeCustomMode === 'youtube') {
+                    const ytId = extractYouTubeVideoId(rawUrl);
+                    const host = document.getElementById('hiddenAudioHost');
+                    if (!ytPlayerIframe && ytId) {
+                        ytPlayerIframe = document.createElement('iframe');
+                        ytPlayerIframe.allow = 'autoplay; encrypted-media';
+                        ytPlayerIframe.src = `https://www.youtube.com/embed/${ytId}?autoplay=1&loop=1&playlist=${ytId}&mute=${isMuted ? 1 : 0}`;
+                        host.innerHTML = '';
+                        host.appendChild(ytPlayerIframe);
+                    }
+                    updateMusicUI();
+                    return;
+                }
+                if (customAudioEl) {
+                    customAudioEl.volume = isMuted ? 0 : volumeLevel;
+                    customAudioEl.play().catch(() => {
+                        if (!silentFail) showToast('🎵 Chạm vào màn hình để cho phép phát nhạc.');
+                        isPlayingMusic = false;
+                        updateMusicUI();
+                    });
+                    updateMusicUI();
+                    return;
+                }
+            }
+
+            playWebAudioNote();
+            updateMusicUI();
+        }
+
+        function pauseMusicPlayback() {
+            isPlayingMusic = false;
+            stopWebAudioBox();
+            stopCustomMedia();
+            updateMusicUI();
+        }
+
+        document.getElementById('btnPlayMusic').addEventListener('click', () => {
+            if (isPlayingMusic) {
+                userManuallyPaused = true;
+                pauseMusicPlayback();
+            } else {
+                userManuallyPaused = false;
+                startMusicPlayback(false);
+            }
+        });
+
+        document.getElementById('btnNextTrack').addEventListener('click', () => {
+            const rawUrl = getActiveCustomMusicUrl();
+            if (rawUrl && isUsingCustomTrack) {
+                isUsingCustomTrack = false;
+                stopCustomMedia();
+            } else if (rawUrl && currentTrackIdx === TRACKS.length - 1) {
+                isUsingCustomTrack = true;
+                currentTrackIdx = 0;
+            } else {
+                currentTrackIdx = (currentTrackIdx + 1) % TRACKS.length;
+            }
+            noteStepIdx = 0;
+            saveAllLocalState();
+            if (isPlayingMusic) {
+                startMusicPlayback(false);
+            } else {
+                updateMusicUI();
+            }
+        });
+
+        document.getElementById('btnMuteMusic').addEventListener('click', () => {
+            isMuted = !isMuted;
+            if (customAudioEl) customAudioEl.volume = isMuted ? 0 : volumeLevel;
+            if (masterGain && audioCtx) {
+                masterGain.gain.setTargetAtTime(isMuted ? 0 : volumeLevel * 0.28, audioCtx.currentTime, 0.04);
+            }
+            saveAllLocalState();
+            updateMusicUI();
+        });
+
+        document.getElementById('volumeSlider').addEventListener('input', (e) => {
+            volumeLevel = Number(e.target.value) / 100;
+            document.getElementById('volumeLabel').textContent = Math.round(volumeLevel * 100) + '%';
+            if (customAudioEl) customAudioEl.volume = isMuted ? 0 : volumeLevel;
+            if (masterGain && audioCtx) {
+                masterGain.gain.setTargetAtTime(isMuted ? 0 : volumeLevel * 0.28, audioCtx.currentTime, 0.04);
+            }
+            saveAllLocalState();
+        });
+
+        /* ==========================================================================
+           12. KHỞI TẠO TOÀN BỘ ỨNG DỤNG KHI TẢI XONG TRANG
+           ========================================================================== */
+        window.onload = function () {
+            initSnowCanvas();
+            initOrnamentDock();
+            loadLocalStateForRoom(currentRoomId);
+            renderForest();
+            updateAdminUI();
+            updateMusicUI();
+            syncCustomMusicSource(false);
+            restoreExcelHandle();
+            detectClientPublicIp();
+
+            // Nếu đường dẫn mời bạn bè có tham số ?host=..., tự kết nối tới Máy chủ xuyên mạng ngay!
+            if (targetHostServerId) {
+                connectToHostServer(targetHostServerId);
+            }
+
+            // Tự kích hoạt nhạc ngay lần tương tác đầu tiên nếu CUSTOM_MUSIC_CONFIG.autoPlay = true
+            if (CUSTOM_MUSIC_CONFIG.autoPlay) {
+                const unlockAudioOnce = () => {
+                    if (!isPlayingMusic && !userManuallyPaused && getActiveCustomMusicUrl()) {
+                        startMusicPlayback(true);
+                    }
+                };
+                document.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+            }
+        };
+    })();
+    </script>
+</body>
+</html>
